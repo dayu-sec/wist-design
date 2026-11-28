@@ -22,23 +22,25 @@
 ```text
 agentd（tc/eBPF）
   └─ FLOW 帧 ──► wparse tcp_1（framing=len）
-                   └─ WPL agent_uplink_flow_frame → OML → sink 分组 agent-flows
-                        ├─ file_json_sink        → agent-flows.jsonl（本机兜底 + 对账底账）
-                        └─ gateway_flows_sink    → POST 127.0.0.1:3001/api/v1/ingest/agent-flows
-                                                     │  网关补 cust_id（= 登记表 tenant_id）
+                   └─ WPL agent_uplink_flow_frame → OML（补 `cust_id`）→ sink 分组 agent-flows
+                        ├─ file_json_sink      → agent-flows.jsonl（本机底账 + 对账）
+                        └─ wist-field-flows    → POST <FIELD_EVIDENCE_URL>/internal/flows
                                                      ▼
-                                        POST <field>/internal/flows（evidence 写端口）
-                                                     ▼
-                                        pg-<cust>: flow_window（天分区）
+                                        evidence: pg-<cust>.flow_window（天分区）
                                                      ▼
                                         field-api 只读查询 → 「数据场」页面
                                                      ▼
                                         atlas 后台任务扫窗口 → DepObs / DepEdge（不碰 inventory）
 ```
 
-**为什么多一跳网关**：客户标识不能出现在数据面（`wist-field-stack/docs/multi-customer.md`：
-sink 只有一份投递配置），而**网关知道 agent → tenant 的绑定**（`store.get_agent().tenant_id`）。
-让网关补 `cust_id` 是唯一不需要给每个客户配一条 sink 的做法。
+**客户归属不由网关补**：数据面本来就有这条机制 —— 网关按租户绑定时把身份写进工作根
+`.env` 的 `WP_GLOBAL_TAGS`（`tenant_id=…`），OML 用
+`cust_id = read(tenant_id) { _ : chars("unknown") }` 取（`agent_uplink_obs_dsnap` /
+`agent_uplink_ivsrep` 同一条写法），再由 `${FIELD_EVIDENCE_URL}` 直投计算区。
+网关**不需要**为此新增端点、配置或转发逻辑。
+
+未绑定租户时 `cust_id = "unknown"`，证据服务按"未登记客户"回 400 —— 这是**对的**：
+流记录不能落到一个猜出来的客户名下；现场该做的是把站点绑定补上。
 
 ## 3. 决策
 
@@ -48,86 +50,73 @@ sink 只有一份投递配置），而**网关知道 agent → tenant 的绑定*
 | **D2** | **不进 VictoriaMetrics** | 五元组是天然高基数（每窗每对端一条序列），进 TSDB 会炸 |
 | **D3** | 原始批次**可选**落对象存储（冷备） | 可回放/可重算口径；按批落一个 ndjson 对象，**不**按窗口落对象 |
 | **D4** | 落 **evidence 服务**，但**不是** `evidence_artifact` | 一产物一对象的模型（正文在 COS、索引可重建）不适合百万级小记录；`flow_window` 是同库的**运行时观测表** |
-| **D5** | 客户归属由**网关**补，不信任数据面 | 数据面 `tenant_id` 当前恒为 `unbound`；网关是绑定关系的权威 |
-| **D6** | 幂等键 = 记录规范 §7 的 11 段 + `tenant_id` | 重发/重放覆盖而不是追加；`seq` 不参与（传输层键） |
+| **D5** | 客户归属由**数据面的租户绑定**带（`cust_id = read(tenant_id)`） | 这是 DSNAP / IVSREP 已经在用的机制；网关加一跳只会多一处要维护的配置 |
+| **D6** | 幂等键 = 记录规范 §7 的 11 段 + `cust_id` | 重发/重放覆盖而不是追加；`seq` 不参与（传输层键） |
 | **D7** | 保留期 = **按天 `DROP PARTITION`** | 流是这套体系里体量最大的数据，行级删除会拖垮 vacuum |
 | **D8** | atlas 只做**下游推导** | 它的设计纪律要求 flow 先进观测层，不得直接 materialize 成 inventory |
-| **D9** | 文件 sink 保留为**底账** | 网关端点失败时 wparse 落 rescue，本地还有 jsonl；对账靠两边行数 |
+| **D9** | 文件 sink 保留为**底账** | 直投失败时 `drop_when_error` 会丢掉那一批，本地 jsonl 是唯一可对账/补投的来源 |
 
 **D4 的退出条件**（写下来，避免永久将就）：出现下列任一情况就拆独立 `flow` 服务——
 ① 单客户日增 > 2000 万行或库体积影响 evidence 的备份窗口；② 需要独立的读写扩缩容；
 ③ 保留期策略与证据保留期开始互相牵制。
 
-## 4. 网关端点：`POST /api/v1/ingest/agent-flows`
+## 4. 写契约：数据面 → `POST /internal/flows`
 
-与 `agent-facts` / `agent-logs` 同一张**明文、只绑环回**的内部监听（`ingest_router`），
-请求体是 wparse 记录（单对象或数组，`batch_size` 调大后会出现数组）。
+与 `/internal/evidence` 同一套纪律（明文内网、租户在 body 里、非 2xx 会是可见的失败），
+只是**形状与落点不同**。
 
 ### 4.1 请求
 
 ```json
 [
   {
-    "schema": "v1",
-    "agent": "agent-host-d97e23da6111",
-    "ts": "2026-11-28T04:16:42Z",
-    "seq": 100231,
-    "log_type": "agent_uplink_flow_frame",
-    "body": "{\"record_schema\":\"wist.host_flow/v1\",...}"
+    "cust_id": "c-001",
+    "body": "{\"record_schema\":\"wist.host_flow/v1\",…}"
   }
 ]
 ```
 
-`body` 是**转义后的 JSON 字符串**（数据面不拆字段），网关要再解析一层。
+- `cust_id`：OML 的 `read(tenant_id)`（租户绑定注入）。未绑定时是 `unknown` → 400；
+- `body`：契约对象的 **JSON 文本**（数据面不拆字段，与事实/快照/报告同一口径）；
+  手工补投时直接给对象也接受。
 
-### 4.2 逐条校验（顺序固定，失败即整条拒绝）
+### 4.2 校验（evidence 侧，顺序固定）
 
-| 检查 | 失败返回的 detail |
+| 检查 | 返回 |
 |---|---|
-| `log_type == "agent_uplink_flow_frame"` | `not a flow record: log_type=<x>` |
-| `body` 能解析成 `wist_contracts::host_flow::HostFlowRecord` | `body is not a HostFlowRecord: <err>` |
-| `record_schema == "wist.host_flow/v1"`（未知版本**整条拒**） | `unsupported record_schema <x>` |
-| 信封 `agent` 与正文 `collector_instance_id` 一致 | `envelope agent disagrees with collector_instance_id` |
-| `store.get_agent(agent)` 存在且未吊销 | `unknown agent_id` / `agent is revoked` |
-| 数据面 `tenant_id` 非 `unbound` 时必须等于登记表 `tenant_id` | `tenant mismatch: data plane <a>, registry <b>` |
+| 每条都有 `cust_id`，且在本站点的 `[[storage.cell]]` 里 | 400 `flow_customer_unregistered`（部署/接入错，优先于逐条校验） |
+| `body` 能解析成 `HostFlowRecord` | 400 `flow_record_invalid` + 逐条原因 |
+| `record_schema == wist.host_flow/v1` | 同上（`unsupported_record_schema`） |
+| 窗口自洽：`end - start == window_seconds` | 同上（`window_length_mismatch`） |
+| 协议 / 方向属于闭集 | 同上（`invalid_protocol` / `invalid_direction`） |
 
-`cust_id = agent.tenant_id`（= evidence 的 `tenant_id` = 对象键第一段，三者是同一个值）。
+**整批拒**，不写一半：部分写入会让"重试"变成部分覆盖，排查时对不上。
 
 ### 4.3 响应
 
 ```json
-{"ingested": 128, "rejected": 0, "failures": []}
+{"accepted": 128, "partitions": 0}
 ```
 
-- 全部成功 → **202**；
-- 有失败 → **400** + 逐条 `record #n: <detail>`。**故意不回 2xx**：wparse 的 http sink
-  对非 2xx 会重试并落 rescue（可见），回 202 会让记录静默消失。
+- 全成功 → **200**；校验失败 → **400** + `failures[]`；后端错 → **502**（细节只进日志）。
 
 ### 4.4 限额
 
 | 项 | 值 |
 |---|---|
 | body 上限 | 4 MiB（一拍 4096 条 × ~700B ≈ 2.8 MB；留一倍余量） |
-| 单次最多记录数 | 4096（超过 400，让数据面调小 `batch_size`，不要悄悄截断） |
-| 超时 | 5s（与 facts 一致） |
+| 单次最多记录数 | 4096（超过 400，让数据面调小 `batch_size`，不悄悄截断） |
 
 ### 4.5 数据面配置（`wist-gateway-stack`）
 
-`sinks/business.d/agent_flows.toml` 加第二个 sink，写法照 `22-gateway_facts_sink.toml`：
+| 文件 | 内容 |
+|---|---|
+| `models/oml/agent_uplink/agent_uplink_flow_frame/adm.oml` | `cust_id = read(tenant_id) { _ : chars("unknown") }`；`body = read(body)` |
+| `connectors/sink.d/24-wist-field_sinks.toml` | 连接器 `wist-field-flows` → `${FIELD_EVIDENCE_URL}/internal/flows`，`fmt=json`，`batch_size=64` |
+| `topology/sinks/business.d/agent_flows.toml` | 分组 `agent-flows` 两个 sink：`file_json_sink`（底账）+ `wist-field-flows`（`drop_when_error = true`） |
 
-```toml
-[[sink_group.sinks]]
-name = "http-gateway"
-connect = "gateway_flows_sink"
-# 与 facts 不同：流记录**不重发**（窗口事实，agentd 已经发完），rescue 堆起来没有意义。
-# 丢的批次仍可从同分组的 file sink（agent-flows.jsonl）补投。
-drop_when_error = true
-tags = ["sink:gateway"]
-
-[sink_group.sinks.params]
-endpoint = "${WPARSE_GATEWAY_ENDPOINT}/api/v1/ingest/agent-flows"
-batch_size = 64          # 先小批量跑通链路；吞吐上来再调
-```
+`drop_when_error = true`：流记录**不重发**（窗口事实，agentd 已经发完），rescue 堆起来
+没有意义；同分组的 file sink 就是底账。
 
 ## 5. 存储：`flow_window`
 
@@ -223,29 +212,27 @@ GET /api/flows/peers?addr=&since=&until=
 
 - 只读、无任意 SQL；租户与 scope 闸在 BFF（与 `/api/evidence` 同一套）；
 - 默认 `limit = 500`，最大 5000；时间范围默认最近 1 小时、最长 31 天；
-- **不做实时**：数据延迟 = 数据面 batch（≤ 300ms）+ 网关→evidence 一跳。
+- **不做实时**：数据延迟 = 数据面 batch（`batch_timeout_ms`，默认数百毫秒）+ 一次 HTTP 投递。
 
 ## 8. 失败与对账
 
 | 失败 | 可见性 |
 |---|---|
-| 网关端点不可达 / 5xx | wparse 记 `drop_when_error`（本批不落 rescue）+ 日志；`agent-flows.jsonl` 仍有同一批（**底账**） |
-| 网关 400（逐条校验失败） | 同上；失败明细进网关日志与 `ingest_rejected_total` |
-| evidence 写失败 | 网关回 400 → 同上链路 |
-| 数据面压根没收到帧 | agentd 侧 `flows.status`（`sent` / `filtered`）+ 网关 `ingest_accepted_total` |
+| evidence 不可达 / 5xx | wparse 记 `drop_when_error`（本批不落 rescue）+ 日志；`agent-flows.jsonl` 仍有同一批（**底账**） |
+| evidence 400（未登记客户 / 字段不合法） | 同上；失败明细进 wparse 日志（`failures[]` 在响应里） |
+| 数据面压根没收到帧 | agentd 侧 `flows.status`（`sent` / `filtered`） |
 
 **对账口径**（现场排查第一条）：`agent-flows.jsonl` 的行数 vs PG 行数（按 `host_id` + 时间窗），
 差值只应来自 `drop_when_error` 与保留期。
 
 ## 9. 上线顺序
 
-1. **wist-evidence**：`0003_flow_window.sql` + `POST /internal/flows`（先不接网关也能用 curl 灌数据）；
+1. **wist-evidence**：`0003_flow_window.sql` + `POST /internal/flows`（先 curl 灌数据即可验）；
 2. **wist-field-api**：`/api/flows` 只读接口（没有写入也能先上，返回空）；
-3. **wist-gateway**：`/api/v1/ingest/agent-flows`（先只做校验与日志、不转发，用于验证数据面真的在推）；
-4. **wist-gateway-stack**：`agent_flows.toml` 加第二个 sink，`batch_size = 64`；
-5. **网关 → evidence 的地址 + 凭据**：写端口是明文内网可信（evidence P0），跨区连通性按现场部署定。
+3. **wist-gateway-stack**：OML 补 `cust_id` + 连接器 `wist-field-flows` + 分组加 sink；
+4. **现场**：确认站点租户已绑定（`WP_GLOBAL_TAGS` 里有 `tenant_id`），否则 `cust_id=unknown` 会被 400。
 
-旧 agent / 旧数据面不受影响：没有这个 sink 时，`agent-flows.jsonl` 照常落。
+旧数据面 / 旧 agent 不受影响：没有这个 sink 时，`agent-flows.jsonl` 照常落。
 
 ## 10. 待定
 
@@ -253,15 +240,16 @@ GET /api/flows/peers?addr=&since=&until=
 |---|---|---|
 | 1 | 保留期默认值 | 30 天；先在 `evidence` 客户配置里留口子 |
 | 2 | 是否需要 `agent-flows.jsonl` **回灌**工具 | 需要（否则 `drop_when_error` 丢的批次只能手工 SQL）；做成 `wist-evidence` 的一个 CLI 子命令 |
-| 3 | 网关→evidence 的租户校验 | 网关已按登记表补 `cust_id`，evidence 侧只做存在性检查；P1 上 mTLS 后改为双向 |
-| 4 | 跨区连通 | gateway 在接入区、evidence 在计算区：按现场走 VPN/专线，不加公网暴露 |
-| 5 | 冷备（D3）要不要在 P0 做 | 建议 P1 —— 底账已经在网关本地 jsonl |
+| 3 | 未绑定租户时怎么办 | 现状：`cust_id=unknown` → 400（可见的失败）。要不要改成"落本地待绑定"由现场决定 —— 先不做，避免流记录落到猜出来的客户名下 |
+| 4 | 跨区连通 | 数据面（接入区）→ evidence（计算区）的 `FIELD_EVIDENCE_URL`：按现场走 VPN/专线，不加公网暴露 |
+| 5 | 冷备（D3）要不要在 P0 做 | 建议 P1 —— 底账已经在数据面工作根的 `agent-flows.jsonl` |
 
 ## 11. 验收
 
-- [ ] 一条 `FLOW` 帧从 agentd 出发，经 wparse → 网关 → evidence，能在 `flow_window` 查到同一行；
+- [ ] 一条 `FLOW` 帧从 agentd 出发，经 wparse 直投 evidence，能在 `flow_window` 查到同一行；
 - [ ] 同一批重发 3 次，行数不变（幂等）；
 - [ ] `icmp` 记录的 `srcport/dstport = '0'`，`icmp_type/code` 进库并能按类型筛；
 - [ ] 保留作业 drop 掉昨天以前的分区后，查询仍正常；
 - [ ] 只有主机来源时，atlas 的拒绝类视图显示"不覆盖"而不是 0；
-- [ ] 网关停掉后，`agent-flows.jsonl` 仍有数据，且对账能算出缺口。
+- [ ] evidence 停掉后，`agent-flows.jsonl` 仍有数据，且对账能算出缺口；
+- [ ] 站点未绑定租户时，投递被 400 拒且 `failures` 指出 `cust_id` —— 不是静默落库。
