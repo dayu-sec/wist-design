@@ -22,7 +22,7 @@
 ```text
 agentd（tc/eBPF）
   └─ FLOW 帧 ──► wparse tcp_1（framing=len）
-                   └─ WPL agent_uplink_flow_frame → OML（补 `cust_id`）→ sink 分组 agent-flows
+                   └─ WPL agent_uplink_flow → OML（补 `cust_id`）→ sink 分组 agent-flows
                         ├─ file_json_sink      → agent-flows.jsonl（本机底账 + 对账）
                         └─（站点）证据连接器   → POST <FIELD_EVIDENCE_URL>/internal/flows
                                                      ▼
@@ -113,7 +113,7 @@ agentd（tc/eBPF）
 
 | 文件 | 内容 |
 |---|---|
-| `models/oml/agent_uplink/agent_uplink_flow_frame/adm.oml` | `cust_id = read(tenant_id) { _ : chars("unknown") }`（与 `agent_uplink_obs_dsnap` / `agent_uplink_ivsrep` 同一条写法） |
+| `models/oml/agent_uplink/agent_uplink_flow/adm.oml` | `cust_id = read(tenant_id) { _ : chars("unknown") }`（与 `agent_uplink_obs_dsnap` / `agent_uplink_ivsrep` 同一条写法） |
 | `topology/sinks/business.d/agent_flows.toml` | **只有 `file_json_sink`**（底账）。种子里不配任何 field 投递 |
 
 **向 field 的投递归站点 infra 仓** —— 这是栈里已有的门禁
