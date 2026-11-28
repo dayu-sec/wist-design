@@ -176,7 +176,7 @@ GET  /artifacts/{component}/{version}/{file}
 
 - 单二进制 + systemd 或容器；**不需要 docker daemon、不需要特权的 BPF/网络能力**。
 - 配置 TOML：`[[sources]]`（allowlist）、`[[targets]]`、`[ledger]`、`[auth]`、`[poller]`。
-- 密钥走 `${SEC_…}`（`WIST_HUB_SEC_FILE`），与其它服务同一套。
+- 密钥走 `${SEC_…}`（`WARP_HUB_SEC_FILE`），与其它服务同一套。
 
 ### 11.1 运行主机：**香港（HK）**（已定）
 
