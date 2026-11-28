@@ -1,4 +1,4 @@
-# 制品与镜像分发（暂定名 `wist-hub`）
+# 制品与镜像分发（`warp-hub` 套件）
 
 > 状态：**需求草案**（2026-11-28）。
 > 触发事件：2026-11-28 发版，`wist-field-api:v0.8.0-alpha` 的 CI→TCR 推送两次卡死
@@ -122,16 +122,16 @@ blob_ledger   (sync_id, target, digest, size, state, attempts, last_error)
 ```
 
 - `state` 全部是闭集字符串（`pending/running/ok/failed/skipped`），便于前端与查询。
-- 账本落在 PG（与 `wist-evidence` 同一套「一客户一库」思路不适用；这是**平台级**账本，单库）；
-  无 PG 时允许 `state/ledger.jsonl` 兜底（P0 开发态）。
+- 账本落 **PostgreSQL**（单库，平台级账本；不跟客户走）。测试用内存实现（与 `wist-evidence`
+  同一做法：契约测试不需要 PG，SQL 路径由真机测试覆盖）。
 
 ## 7. 接口
 
 ```text
 # CLI（发版主路径）
-wist-hub plan  --component wist-field-api --tag v0.8.0-alpha
-wist-hub sync  --component wist-field-api --tag v0.8.0-alpha [--target tcr] [--force]
-wist-hub status --component wist-field-api --tag v0.8.0-alpha
+warp-hub-ctrl plan  --component wist-field-api --tag v0.8.0-alpha
+warp-hub-ctrl sync  --component wist-field-api --tag v0.8.0-alpha [--target tcr] [--force]
+warp-hub-ctrl status --component wist-field-api --tag v0.8.0-alpha
 
 # HTTP（管理面，cred 令牌 / mTLS）
 GET  /healthz
@@ -188,9 +188,9 @@ GitHub 托管 runner 不满足前者与后者同时成立——那正是 2026-11
 | 项 | 要求 |
 |---|---|
 | 出网 | `api.github.com`、`github.com`（Release assets）、`ghcr.io`，以及每个目标云 registry；**只出不进**（不开放公网入站） |
-| 管理面 | 只在内网 / VPN 内暴露；或干脆只跑 CLI（P0 允许 `wist-hub` 仅本地命令行） |
+| 管理面 | 只在内网 / VPN 内暴露；或干脆只跑 CLI（P0 允许 `warp-hub-ctrl` 仅本地命令行） |
 | 凭据 | GitHub token（读 packages + releases）、TCR / ACR / SWR 各自的 **push** 凭据；只从密钥文件读 |
-| 磁盘 | 账本（P0 jsonl）+ 日志；P0 不在本地落整镜像（流式转发） |
+| 磁盘 | 账本在 PG（同主机或内网）；本地只放日志与临时文件；P0 不在本地落整镜像（流式转发） |
 | 时钟 | NTP 必须开：TLS 验证与云端临时 token 都靠时钟 |
 | 观测 | 本机 Prometheus 抓取 `/metrics`，或由计算区远端抓取（单向） |
 
@@ -200,35 +200,52 @@ GitHub 托管 runner 不满足前者与后者同时成立——那正是 2026-11
 **可选目标（P1）**：HK 主机自身可以跑一个 Harbor 作为「境外/非大陆站点」的分发端点，
 与各云 registry 并列，站点按网络位置自选。
 
-## 12. 分期
+## 12. 仓与职责
+
+三个仓，各自发版：
+
+| 仓 | 职责 | 不做什么 |
+|---|---|---|
+| **`warp-hub-ctrl`** | 同步引擎 + CLI + 管理 API + PG 账本 + `/metrics` | 不构建镜像、不做 UI |
+| **`warp-hub-web`** | 只读控制台：目标状态、每次 sync 的逐层进度、失败原因与重试入口 | 不直连 registry、不持任何云端凭据（只跟 ctrl 说话） |
+| **`warp-hub-stack`** | 部署：`gops` 栈（ctrl + PG + web + 反向代理），镜像 tag 与密钥落点 | 不包含业务逻辑 |
+
+各自的技术口径：
+
+- `warp-hub-ctrl`：Rust 单二进制（`clap` CLI + `axum` 管理面），`sqlx` 走运行时绑定；
+  复用 `wist-artifact`（digest / 命名 / 来源读取）；**不依赖 docker daemon**。
+- `warp-hub-web`：React + Vite（与 `wist-field-web` 同一套栈），令牌走 `wist-cred-peer` 同一契约。
+- `warp-hub-stack`：由 `gops` 生成与维护，`sys/setting/vars.yml` 里维护三个镜像 tag。
+
+## 13. 分期
 
 | 阶段 | 内容 | 完成判据 |
 |---|---|---|
-| **P0** | 镜像同步（index + blob + tag）、blob 账本、CLI、`POST /api/syncs`、`/healthz`、固定凭据目标 | 把 `wist-field-api:v0.8.0-alpha` 分发到 TCR，账本可查；中途 kill 后重跑只补缺层 |
-| **P1** | Release assets 下载与站点下载面、定时轮询、按目标重试、凭据插件（ECR/ACR）、PG 账本 | 站点从 hub 拿 agentd 安装包，不再直连 GitHub |
+| **P0** | 镜像同步（index + blob + tag）、PG 账本、CLI、`POST /api/syncs`、`/healthz`、固定凭据目标 | 把 `wist-field-api:v0.8.0-alpha` 分发到 TCR，账本可查；中途 kill 后重跑只补缺层 |
+| **P1** | Release assets 下载与站点下载面、定时轮询、按目标重试、凭据插件（ECR/ACR）、web 控制台 | 站点从 hub 拿 agentd 安装包，不再直连 GitHub |
 | **P2** | pull-through 缓存、cosign 验签、旧版本 GC、按站点策略「只同步白名单版本」 | 站点可在断外网时从缓存取任意已同步版本 |
 
-## 13. 与现有 CI 的关系
+## 14. 与现有 CI 的关系
 
 - CI **只产源**：镜像推 ghcr、二进制进 GitHub Release。
 - **TCR（及其它目标云）的推送从各仓 release workflow 移除或降级为 best-effort**，
   统一由 hub 负责 —— 否则同一个 tag 有两个写入方，账本就不再是事实。
 - 迁移顺序：hub P0 可用 → 抽掉 field 三仓的 TCR 步骤 → 其余仓跟进。
 
-## 14. 开放问题
+## 15. 开放问题
 
-| # | 问题 | 建议 |
+| # | 问题 | 决定 |
 |---|---|---|
-| 1 | 仓名（`wist-hub` / `wist-dist` / `wist-mirror`） | `wist-hub`（暂定） |
-| 2 | 部署位置（哪台机同时能出 GitHub、进各云） | 一台国内云主机；先在开发机验证 |
-| 3 | 账本用 PG 还是先 jsonl | P0 jsonl + 单进程锁；P1 迁 PG |
+| 1 | 仓名 | **`warp-hub-ctrl` / `warp-hub-web` / `warp-hub-stack`**（2026-11-28 定） |
+| 2 | 部署位置 | **香港主机**（见 §11.1） |
+| 3 | 账本用 PG 还是 jsonl | **PostgreSQL 单库**（测试用内存实现） |
 | 4 | 是否需要「分发前验签」 | P2；P0 只校验 digest 与 Release checksums |
 | 5 | 站点是否要「hub 直连拉」而不是走云 registry | P2 再议（pull-through） |
 | 6 | 是否需要为老版本回填（把历史 tag 一次性搬到新云） | P1 提供 `backfill` 子命令 |
 
-## 15. 验收（P0）
+## 16. 验收（P0）
 
-- [ ] `wist-hub sync --component wist-field-api --tag v0.8.0-alpha --target tcr` 成功，
+- [ ] `warp-hub-ctrl sync --component wist-field-api --tag v0.8.0-alpha --target tcr` 成功，
       `GET /api/syncs` 显示 `ok`，`target_digest == source_digest`；
 - [ ] 同步到一半 `kill -9`，重跑后已完成层零重传，最终仍 `ok`；
 - [ ] 把目标凭据改错 → 只有该目标 `failed(auth)`，其它目标 `ok`，错误里不带凭据明文；

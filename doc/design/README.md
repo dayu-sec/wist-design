@@ -3,7 +3,7 @@
 `doc/design` 目录按主题拆分为以下子目录：
 
 - `foundation/`
-  总体目标、总体架构、术语、路线图、实现 backlog、非功能目标、安全模型、错误处理体系、参考资料、jumo 可检规约（验证与形式化）、跨仓 issue 清单、发布序与升级序（依赖图 / 滚动升级顺序）、API seam 清单与缺口、配置与运行数据布局（含现场态分层的做法）、**栈级配置检查（`wist-stackcheck`：栈 查栈自己生成的东西 / 组件 查自己的键语义）**、**访问凭据的签发、分发与验证（三种来源：CA-I 证书 / 反代注入 / C 签发的 token；token 摘要走推、先登记后交付）**、平台四层能力与竞争格局（Wist / WarpParse / WarpFusion / 安全分析）、Agent 层对比（云厂商 / 可观测厂商）、standalone 收敛核对清单、**计算区部署模型（物理隔离 / 一客一区 / 客户资源账本）**、**软件资产范围（哪些软件进图谱、哪些只进证据；判定谓词与噪声比）**、**软件身份与判据（单位 = purl + OTel Resource 两个世界；判据分三段，只有「运行实例 → 软件」要自己写；可直接复用 / 只借鉴 / 明确不要的库清单）**、**制品与镜像分发（`wist-hub`：源 = ghcr / GitHub Release，目标 = 多云 registry；blob 级断点续传、digest 判等、账本）**
+  总体目标、总体架构、术语、路线图、实现 backlog、非功能目标、安全模型、错误处理体系、参考资料、jumo 可检规约（验证与形式化）、跨仓 issue 清单、发布序与升级序（依赖图 / 滚动升级顺序）、API seam 清单与缺口、配置与运行数据布局（含现场态分层的做法）、**栈级配置检查（`wist-stackcheck`：栈 查栈自己生成的东西 / 组件 查自己的键语义）**、**访问凭据的签发、分发与验证（三种来源：CA-I 证书 / 反代注入 / C 签发的 token；token 摘要走推、先登记后交付）**、平台四层能力与竞争格局（Wist / WarpParse / WarpFusion / 安全分析）、Agent 层对比（云厂商 / 可观测厂商）、standalone 收敛核对清单、**计算区部署模型（物理隔离 / 一客一区 / 客户资源账本）**、**软件资产范围（哪些软件进图谱、哪些只进证据；判定谓词与噪声比）**、**软件身份与判据（单位 = purl + OTel Resource 两个世界；判据分三段，只有「运行实例 → 软件」要自己写；可直接复用 / 只借鉴 / 明确不要的库清单）**、**制品与镜像分发（`warp-hub` 套件（ctrl / web / stack）：源 = ghcr / GitHub Release，目标 = 多云 registry；blob 级断点续传、digest 判等、账本）**
 - `execution/`
   动作 DSL、`ActionPlan IR`、执行 schema、opcode schema、`run.gxl` 相关文档
 - `edge/`
