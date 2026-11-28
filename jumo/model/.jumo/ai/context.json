@@ -2,7 +2,7 @@
   "project_root": "/Users/zuowenjian/devspace/rust/x-topology/wist-design/jumo/model",
   "selected": {
     "kind": "file",
-    "name": "crates/warp-agentd/src/telemetry/logs/files/delivery_support.rs"
+    "name": "wist-agentd/src/exec/execution_support.rs"
   },
   "diagnostics": [],
   "related_files": [
@@ -16,23 +16,26 @@
   "active_view": "Code Quality",
   "quality": {
     "target_kind": "file",
-    "target_name": "crates/warp-agentd/src/telemetry/logs/files/delivery_support.rs",
+    "target_name": "wist-agentd/src/exec/execution_support.rs",
     "metrics": [
-      "代码行 56 行（拆分敏感）",
-      "文件复杂度密度 214.3/KLOC（5/10 档）（拆分敏感）",
-      "最大圈复杂度 9",
-      "最长函数 41 行",
+      "代码行 265 行（拆分敏感）",
+      "文件复杂度密度 313.2/KLOC（6/10 档）（拆分敏感）",
+      "最大圈复杂度 11",
+      "最长函数 34 行",
       "超圈复杂度函数 0 个",
       "超长函数 0 个",
       "行覆盖率 —",
       "目标告警数 0 条"
     ],
     "offenders": [
-      "`crates/warp-agentd/src/telemetry/logs/files/delivery_support.rs:12` `deliver_records` 圈复杂度 9 · 长度 41 行",
-      "`crates/warp-agentd/src/telemetry/logs/files/delivery_support.rs:54` `replay_spool_if_present` 圈复杂度 3 · 长度 11 行"
+      "`wist-agentd/src/exec/execution_support.rs:237` `find_duplicate_reporting_execution_async` 圈复杂度 11 · 长度 34 行",
+      "`wist-agentd/src/exec/execution_support.rs:91` `find_duplicate_reporting_execution` 圈复杂度 10 · 长度 34 行",
+      "`wist-agentd/src/exec/execution_support.rs:272` `find_duplicate_history_execution_async` 圈复杂度 10 · 长度 29 行",
+      "`wist-agentd/src/exec/execution_support.rs:209` `find_duplicate_running_execution_async` 圈复杂度 10 · 长度 27 行",
+      "`wist-agentd/src/exec/execution_support.rs:126` `find_duplicate_history_execution` 圈复杂度 9 · 长度 29 行"
     ],
     "warnings": [],
     "report_path": "/Users/zuowenjian/devspace/rust/x-topology/wist-design/jumo/model/impl/code-quality.json",
-    "rerun_command": "jumo-code code-quality /Users/zuowenjian/devspace/rust/x-topology/wist --out /Users/zuowenjian/devspace/rust/x-topology/wist-design/jumo/model/impl/code-quality.json"
+    "rerun_command": "jumo-code code-quality /Users/zuowenjian/devspace/rust/x-topology/wist-design --out /Users/zuowenjian/devspace/rust/x-topology/wist-design/jumo/model/impl/code-quality.json"
   }
 }

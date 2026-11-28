@@ -4,23 +4,39 @@
     "y": 0.0
   },
   "nodes": {
-    "actor:Control.Agentd": {
-      "x": 1216.3828,
-      "y": 605.8203
-    },
-    "usecase:System.WistAgentd.CollectMetrics": {
-      "x": 490.79297,
-      "y": 358.19922
+    "usecase:System.WistAgentd.PullGrantedWork": {
+      "x": 510.78516,
+      "y": 217.88672
     },
     "usecase:System.WistAgentd.RegisterWithManagementCenter": {
-      "x": 1229.6836,
-      "y": 280.01953
+      "x": 1007.09375,
+      "y": 279.71875
+    },
+    "usecase:System.WistAgentd.CollectMetrics": {
+      "x": 461.53906,
+      "y": 353.08984
+    },
+    "usecase:System.WistAgentd.CollectLogs": {
+      "x": 388.83984,
+      "y": 115.49609
+    },
+    "usecase:System.WistAgentd.PeriodicallyReportSelfStatus": {
+      "x": 965.7461,
+      "y": 411.66406
+    },
+    "usecase:System.WistAgentd.ApplyUplinkGrant": {
+      "x": 956.76953,
+      "y": 137.10547
+    },
+    "actor:Control.Agentd": {
+      "x": 1335.0039,
+      "y": 217.88672
     }
   },
   "sizes": {
     "system_boundary:System.WistAgentd": {
-      "x": 1166.5547,
-      "y": 457.47266
+      "x": 1016.2422,
+      "y": 456.73438
     }
   },
   "scales": {},

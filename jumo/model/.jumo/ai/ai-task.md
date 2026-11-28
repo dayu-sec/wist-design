@@ -9,22 +9,25 @@ code.refactor_reduce_complexity
 当前视图：
 Code Quality
 
-当前选中：file `crates/warp-agentd/src/telemetry/logs/files/delivery_support.rs`
+当前选中：file `wist-agentd/src/exec/execution_support.rs`
 
 目标质量信息（任务开始前采集，来自 `/Users/zuowenjian/devspace/rust/x-topology/wist-design/jumo/model/impl/code-quality.json`）：
-目标：file `crates/warp-agentd/src/telemetry/logs/files/delivery_support.rs`
-- 代码行 56 行（拆分敏感）
-- 文件复杂度密度 214.3/KLOC（5/10 档）（拆分敏感）
-- 最大圈复杂度 9
-- 最长函数 41 行
+目标：file `wist-agentd/src/exec/execution_support.rs`
+- 代码行 265 行（拆分敏感）
+- 文件复杂度密度 313.2/KLOC（6/10 档）（拆分敏感）
+- 最大圈复杂度 11
+- 最长函数 34 行
 - 超圈复杂度函数 0 个
 - 超长函数 0 个
 - 行覆盖率 —
 - 目标告警数 0 条
 
 主要问题函数（优先处理）：
-- `crates/warp-agentd/src/telemetry/logs/files/delivery_support.rs:12` `deliver_records` 圈复杂度 9 · 长度 41 行
-- `crates/warp-agentd/src/telemetry/logs/files/delivery_support.rs:54` `replay_spool_if_present` 圈复杂度 3 · 长度 11 行
+- `wist-agentd/src/exec/execution_support.rs:237` `find_duplicate_reporting_execution_async` 圈复杂度 11 · 长度 34 行
+- `wist-agentd/src/exec/execution_support.rs:91` `find_duplicate_reporting_execution` 圈复杂度 10 · 长度 34 行
+- `wist-agentd/src/exec/execution_support.rs:272` `find_duplicate_history_execution_async` 圈复杂度 10 · 长度 29 行
+- `wist-agentd/src/exec/execution_support.rs:209` `find_duplicate_running_execution_async` 圈复杂度 10 · 长度 27 行
+- `wist-agentd/src/exec/execution_support.rs:126` `find_duplicate_history_execution` 圈复杂度 9 · 长度 29 行
 
 具体要求：
 请读取 `.jumo/ai/context.md`（其中包含目标的质量基线与最坏函数定位），必要时再读 code-quality.json。针对当前选中的代码模块或文件进行内部重构。
@@ -35,7 +38,7 @@ Code Quality
 
 验证与对比（必须执行，结论只认这份对照）
 1. 完成改动后重算报告，命令必须与下面完全一致（写入 Studio 正在读取的同一份报告，否则界面不会更新）：
-   jumo-code code-quality /Users/zuowenjian/devspace/rust/x-topology/wist --out /Users/zuowenjian/devspace/rust/x-topology/wist-design/jumo/model/impl/code-quality.json
+   jumo-code code-quality /Users/zuowenjian/devspace/rust/x-topology/wist-design --out /Users/zuowenjian/devspace/rust/x-topology/wist-design/jumo/model/impl/code-quality.json
 2. 按**同一目标、同一口径**与上面的「基线度量」逐项比较（也可读报告的同名字段）：
    - 稳健指标（可直接判定好坏）：最大圈复杂度、最长函数、超圈复杂度函数数、超长函数数、告警数。只接受持平或改善；退化必须说明原因或回退。
    - 结构敏感指标（**不可单独作为改善证据**）：代码行、每千行复杂度密度、文件数。拆分或搬移代码必然改变它们，必须同时给出模块 subtree 口径的数字才能下结论。

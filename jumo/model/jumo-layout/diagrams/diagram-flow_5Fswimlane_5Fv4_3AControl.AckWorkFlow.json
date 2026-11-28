@@ -4,6 +4,10 @@
     "y": 0.0
   },
   "nodes": {
+    "trigger": {
+      "x": 250.19922,
+      "y": 196.28516
+    },
     "lane:participant:Control.Agentd": {
       "x": 251.8125,
       "y": 0.0
@@ -11,10 +15,6 @@
     "actor:Control.Agentd": {
       "x": 249.96094,
       "y": 97.81641
-    },
-    "trigger": {
-      "x": 250.19922,
-      "y": 196.28516
     }
   },
   "sizes": {

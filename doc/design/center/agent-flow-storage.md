@@ -24,7 +24,7 @@ agentd（tc/eBPF）
   └─ FLOW 帧 ──► wparse tcp_1（framing=len）
                    └─ WPL agent_uplink_flow_frame → OML（补 `cust_id`）→ sink 分组 agent-flows
                         ├─ file_json_sink      → agent-flows.jsonl（本机底账 + 对账）
-                        └─ wist-field-flows    → POST <FIELD_EVIDENCE_URL>/internal/flows
+                        └─ 证据连接器         → POST <FIELD_EVIDENCE_URL>/internal/flows
                                                      ▼
                                         evidence: pg-<cust>.flow_window（天分区）
                                                      ▼
@@ -112,8 +112,8 @@ agentd（tc/eBPF）
 | 文件 | 内容 |
 |---|---|
 | `models/oml/agent_uplink/agent_uplink_flow_frame/adm.oml` | `cust_id = read(tenant_id) { _ : chars("unknown") }`；`body = read(body)` |
-| `connectors/sink.d/24-wist-field_sinks.toml` | 连接器 `wist-field-flows` → `${FIELD_EVIDENCE_URL}/internal/flows`，`fmt=json`，`batch_size=64` |
-| `topology/sinks/business.d/agent_flows.toml` | 分组 `agent-flows` 两个 sink：`file_json_sink`（底账）+ `wist-field-flows`（`drop_when_error = true`） |
+| 连接器 | **复用** `wist-field-evidence`（同一服务，不另开类型）；sink 里覆盖 `endpoint` 到 `${FIELD_EVIDENCE_URL}/internal/flows`、`batch_size = 64` |
+| `topology/sinks/business.d/agent_flows.toml` | 分组 `agent-flows` 两个 sink：`file_json_sink`（底账）+ `wist-field-evidence` 覆盖到 `/internal/flows`（`drop_when_error = true`） |
 
 `drop_when_error = true`：流记录**不重发**（窗口事实，agentd 已经发完），rescue 堆起来
 没有意义；同分组的 file sink 就是底账。

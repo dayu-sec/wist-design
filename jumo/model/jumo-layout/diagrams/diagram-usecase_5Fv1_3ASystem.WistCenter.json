@@ -4,13 +4,13 @@
     "y": 0.0
   },
   "nodes": {
-    "actor:Control.PlatformMaintenanceEngineer": {
-      "x": 671.72266,
-      "y": 645.0768
-    },
     "actor:Control.WistGateway": {
       "x": 942.48047,
       "y": 673.2709
+    },
+    "actor:Control.PlatformMaintenanceEngineer": {
+      "x": 671.72266,
+      "y": 645.0768
     }
   },
   "sizes": {},

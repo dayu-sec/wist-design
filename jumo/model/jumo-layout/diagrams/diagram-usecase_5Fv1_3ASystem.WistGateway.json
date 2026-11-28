@@ -4,25 +4,29 @@
     "y": 0.0
   },
   "nodes": {
-    "usecase:System.WistGateway.GetAgentInstallCode": {
-      "x": 530.0586,
-      "y": 96.71094
-    },
     "usecase:System.WistGateway.InitGatewayViaInitialConfig": {
       "x": 833.3672,
       "y": 96.25781
     },
-    "usecase:System.WistGateway.ReportGatewayStatus": {
-      "x": 857.8203,
-      "y": 476.48828
-    },
-    "usecase:System.WistGateway.UpgradeAgentRemotely": {
-      "x": 636.9219,
-      "y": 583.4531
-    },
     "usecase:System.WistGateway.InitializeGatewayViaUrl": {
       "x": 509.97656,
       "y": 216.64062
+    },
+    "usecase:System.WistGateway.RegisterToInsightCenter": {
+      "x": 899.27344,
+      "y": 244.0
+    },
+    "usecase:System.WistGateway.ShowAgentRuntimeStatus": {
+      "x": 337.4375,
+      "y": 643.3125
+    },
+    "usecase:System.WistGateway.GetAgentInstallCode": {
+      "x": 530.0586,
+      "y": 96.71094
+    },
+    "usecase:System.WistGateway.ReportGatewayStatus": {
+      "x": 857.8203,
+      "y": 476.48828
     },
     "actor:Control.WistGateway": {
       "x": 1281.6367,
@@ -36,17 +40,13 @@
       "x": 464.75,
       "y": 453.6875
     },
-    "usecase:System.WistGateway.RegisterToInsightCenter": {
-      "x": 899.27344,
-      "y": 244.0
-    },
     "usecase:System.WistGateway.GetAgentOverview": {
       "x": 359.6172,
       "y": 323.73047
     },
-    "usecase:System.WistGateway.ShowAgentRuntimeStatus": {
-      "x": 337.4375,
-      "y": 643.3125
+    "usecase:System.WistGateway.UpgradeAgentRemotely": {
+      "x": 636.9219,
+      "y": 583.4531
     }
   },
   "sizes": {

@@ -49,6 +49,10 @@ struct AgentRuntimeStatus {
   // 数据清单：采集授权 + 调查数据（网关从工作授权、agentd 本机视图与调查报告派生）。
   // null = 旧版生产者不报 —— 中心页据此区分「还没上报」与「确实什么数据都没有」。
   data_manifest: AgentDataManifest?
+  // 最近几条调查任务的状态（新 → 旧，最多 3 条、7 天内）。与 data_manifest 分开：
+  // 清单答「有什么数据」，这里答「这条命令跑到哪了」，两者的生命周期与保留期都不一样。
+  // 旧版生产者不报 = 空表（不是「没有在跑的调查」）。
+  investigations: List<AgentInvestigationTask>
 }
 
 // 数据清单里的一条采集来源。与 `wist_contracts::work::WorkSpecSource` 同源（kind + target），
@@ -123,6 +127,38 @@ struct AgentDataManifest {
   collected_at: DateTime
   collection: List<AgentCollectionEntry>
   investigations: List<AgentInvestigationEntry>
+  // 这台机器实际开的调查面（网关上界 ∩ 本机 grant）。
+  // 缺省 = 旧网关没上报，不等于全关。
+  investigation_granted: List<String>?
+  // agent 自报的调查能力面（InvestigationCapabilities.surfaces）。
+  // 缺省 = agent 还没上报，不等于一个都不会。
+  investigation_capabilities: List<String>?
+}
+
+// 一条调查任务的**进度**（网关按 agent_commands 推导，随 Agent 状态上报）。
+// 与 AgentInvestigationEntry 不是一回事：那条答「这台机器有什么报告」，
+// 这条答「这条命令跑到哪了」—— 在飞的任务还没有报告，但状态已经有了。
+struct AgentInvestigationTask {
+  meta {
+    label zh "调查任务状态"
+    label en "Agent Investigation Task"
+    summary zh "一条下发调查命令的进度：面、请求/接单/回执时刻、结论与一行摘要（不含正文）。"
+    tags "control", "agentd", "investigation"
+  }
+
+  // 中心铸的号，网关建命令行时用它 —— 报告正文与证据库索引也是它。
+  command_id: String
+  // 调查面 id：disk / load / accounts / persistence / exposure / telemetry。
+  topic: String
+  requested_at: DateTime
+  // 网关收到 agentd 阶段 ack（outcome=accepted）的时刻；null = 还没接单。
+  claimed_at: DateTime?
+  // 终态 ack（succeeded / failed）的时刻；null = 还在跑，或错过了回执。
+  acked_at: DateTime?
+  // succeeded | failed；未回执时为 null（不得默认成 succeeded）。
+  outcome: String?
+  // 一行摘要（≤ 900 字）；正文在证据库，按 command_id 取。
+  detail: String?
 }
 
 struct AgentOverviewMetrics {

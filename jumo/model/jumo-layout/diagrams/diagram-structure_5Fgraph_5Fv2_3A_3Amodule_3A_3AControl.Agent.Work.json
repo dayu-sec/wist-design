@@ -4,6 +4,10 @@
     "y": -0.0
   },
   "nodes": {
+    "struct:Control.WorkProposal": {
+      "x": 214.42578,
+      "y": 663.6797
+    },
     "struct:Control.WorkGrant": {
       "x": 214.42578,
       "y": 344.47656
@@ -16,17 +20,13 @@
       "x": 200.0,
       "y": 964.0
     },
-    "struct:Control.WorkTemplate": {
-      "x": 1000.16406,
-      "y": 841.3789
-    },
-    "struct:Control.WorkProposal": {
-      "x": 214.42578,
-      "y": 663.6797
-    },
     "struct:Control.StandingWork": {
       "x": 735.85547,
       "y": 160.30469
+    },
+    "struct:Control.WorkTemplate": {
+      "x": 1000.16406,
+      "y": 841.3789
     }
   },
   "sizes": {},

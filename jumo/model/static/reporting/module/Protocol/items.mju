@@ -65,6 +65,24 @@ struct AgentLocalStandingWork {
   acknowledged_version: Int?
   effective_from: String
   tasks: List<AgentLocalTask>
+  // 本机对这份工作的**采集结果**：work 状态 / 确认版本 / tasks 都只说「收到没、准备采什么」，
+  // 回答不了「到底采成没采成」（文件不存在 / 导出器没装 / 指标目标全失败）。
+  // 空 = 旧版 agentd 没报（与 unknown 不同：那是说了但还没有可判定的观测）。
+  collection: AgentLocalCollection?
+}
+
+// 一个采集面的采集结果（agentd 本机观测，随工作视图上报）。
+//
+// ok = 本 tick **没有观测到采集失败**（安静的日志文件是正常态，不代表有新数据）；
+// degraded = 还有内容在采，但部分失败；failed = 没有可采内容或全部失败；
+// unknown = 已授权但还没有可判定的观测；paused = 不是失败（工作暂停 / 输出关闸）。
+struct AgentLocalCollection {
+  // ok | degraded | failed | unknown | paused
+  status: String
+  // 本机时钟：得出这个结论的那一轮采集。
+  observed_at: String
+  // 人看的说明：失败原因原样带上；ok 时为空。
+  detail: String
 }
 
 // 本机一条采集任务：一个任务 id 盯一个路径。
