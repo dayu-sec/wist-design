@@ -187,6 +187,8 @@ create table if not exists flow_window (
 create index if not exists flow_window_host_time on flow_window (tenant_id, host_id, window_start desc);
 create index if not exists flow_window_src_time  on flow_window (tenant_id, srcaddr, window_start desc);
 create index if not exists flow_window_dst_time  on flow_window (tenant_id, dstaddr, window_start desc);
+-- 不带 host_id 的时间窗查询（页面默认那种）只有分区裁剪可用，必须补这条（0004）
+create index if not exists flow_window_tenant_time on flow_window (tenant_id, window_start desc);
 ```
 
 分区由写入端按 `window_start::date` **按需创建**（`create table if not exists ... partition of`），
@@ -194,14 +196,18 @@ create index if not exists flow_window_dst_time  on flow_window (tenant_id, dsta
 
 ### 5.2 写入（`POST /internal/flows`，evidence 写端口）
 
+数据面原生形状（`wist-evidence` 0.4.0 起）：
+
 ```json
-{"cust_id": "c-001", "records": [ { ...HostFlowRecord... } ]}
+[{"cust_id": "c-001", "body": "{\"record_schema\":\"wist.host_flow/v1\",…}"}]
 ```
+
+`body` 是契约对象的 **JSON 文本**（数据面不拆字段）；直接给对象也接受。
 
 - 单条 SQL 批量 upsert：
   `insert ... on conflict (...) do update set packets=excluded.packets, bytes=excluded.bytes, ...`；
 - **last-write-wins**：同键同窗口的重发覆盖（不累加 —— 记录里是窗口聚合值，不是增量）；
-- 响应 `{"accepted": n, "partitions_created": m}`；任一条约束不满足 → 400（不静默跳过）。
+- 响应 `{"accepted": n, "partitions": m}`；任一条约束不满足 → 400（不静默跳过）。
 
 ### 5.3 保留
 
@@ -218,21 +224,42 @@ create index if not exists flow_window_dst_time  on flow_window (tenant_id, dsta
 | agentd 重启后窗口重新开始 | `window_start` 不同 → 新行（本来也是新窗口） |
 | 同一窗口被 `partial` 截断后再发一条完整窗口 | **不会发生**：一个键一个窗口一条记录（agentd 侧保证，`partial` 只是标注） |
 
-## 7. 查询（`wist-field-api`）
+## 7. 查询
+
+浏览器只跟 BFF 说话；BFF 把两条查询原样代理到证据读口的 `/internal/flows`、`/internal/flows/peers`
+（写在写面，读在读面 —— 两张监听不共用端口，见 `wist-evidence/src/api/mod.rs`）。
 
 ```text
 GET /api/flows?host_id=&since=&until=&peer=&direction=&protocol=&limit=&cursor=
-  → { rows: [{ host_id, direction, protocol, srcaddr, srcport, dstaddr, dstport,
-               window_start, window_seconds, packets, bytes, truncated, partial_reason }],
+  → { rows: [{ host_id, host_name, ifname, direction, protocol, srcaddr, srcport, dstaddr, dstport,
+               icmp_type, icmp_code, window_start, window_seconds, packets, bytes,
+               truncated, partial, partial_reason }],
       next_cursor }
-GET /api/flows/peers?addr=&since=&until=
-  → { hosts: [{ host_id, direction_in, direction_out, bytes_in, bytes_out }] }
-   # 「谁连过这个 IP」：按 dstaddr 查入站、按 srcaddr 查出站，两侧分别聚合
+GET /api/flows/peers?addr=&since=&until=&limit=
+  → { hosts: [{ host_id, host_name, flows_in, bytes_in, flows_out, bytes_out }] }
+   # 「谁连过这个 IP」：对端是源（srcaddr = addr ⇒ 入站）或对端是宿
+   # （dstaddr = addr ⇒ 出站），按主机汇总；按字节总和倒序
 ```
 
-- 只读、无任意 SQL；租户与 scope 闸在 BFF（与 `/api/evidence` 同一套）；
-- 默认 `limit = 500`，最大 5000；时间范围默认最近 1 小时、最长 31 天；
+- 只读、无任意 SQL：筛选全部是静态语句里的可空绑定参数（`$n is null or …`），与索引列表同口径；
+- `ifname` 必须回：唯一键含它（同一五元组在两块网卡上是两行），不回就是「两行一模一样、不知道为何重复」；
+- ICMP / ICMPv6 的 `srcport` / `dstport` 固定是 `"0"`（没有端口），展示端要当「无端口」处理；
+  `icmp_type` / `icmp_code` 随行返回（其它协议为 `null`），否则 ICMP 流量在页面上什么也看不出；
+- 租户闸：`tenant` 必须是调用方集合里的一个；未登记客户回空结果（不泄露存在性），越界回 404；
+- `since` / `until` 是 RFC3339，半开区间 `[since, until)`；缺省最近 1 小时，最长 31 天，超了 400
+  （不悄悄截断 —— 截断会让调用方以为「就这些」）；
+- 默认 `limit = 500`（页面用 100 分页），最大 5000；`cursor` 是不透明串（P0 = 十进制 offset）；
+  offset 分页在**持续写入**时会重复几行（新行插在头部）：页面查询时就锁住 `since/until`，
+  翻页沿用同一个窗；要彻底消除得换 keyset（`window_start` + 业务键），P1 再说；
+- scope：要宽读权限（`evidence:read` / `evidence:admin`）。按类型细分的 scope
+  （`evidence:read:investigation_report`）**不**隐含流量可见性 —— 对端 / 端口画像比单类证据更敏感；
+- 地址类参数（`peer` / `addr`）**只校验不改写**：库里存的是采集侧写入的原始文本，
+  读侧若改写写法（IPv6 大小写 / 前导零），等值比较会无缘无故不命中；
+- 地址类参数（`peer` / `addr`）必须是合法 IP，否则 400 —— 不把明显写错的输入变成空结果；
 - **不做实时**：数据延迟 = 数据面 batch（`batch_timeout_ms`，默认数百毫秒）+ 一次 HTTP 投递。
+
+页面（`wist-field-web` 的「主机流量」）必须写明口径：只采一端是公网的连接，
+**持续零记录是正常结果，不是采集故障**（要确认采集在跑，看主机上 agentd 的 `flows.status`）。
 
 ## 8. 失败与对账
 
