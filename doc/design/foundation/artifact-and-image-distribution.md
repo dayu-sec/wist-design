@@ -167,7 +167,7 @@ GET  /artifacts/{component}/{version}/{file}
 
 | 指标 | 目标 |
 |---|---|
-| 单镜像（≤ 200 MB、2 平台）分发到 3 个目标 | ≤ 5 分钟（正常网络） |
+| 单镜像（≤ 200 MB、2 平台）分发到 3 个目标 | ≤ 5 分钟（正常网络；HK → 国内云以实测基线为准） |
 | 卡死检测 | 单 blob 60s 无进展即重连，不出现「28 分钟零进展」 |
 | 断点重跑 | 已完成层 0 重传 |
 | 账本写入 | 每次状态变化 1 次 upsert，不写流水 |
@@ -177,8 +177,28 @@ GET  /artifacts/{component}/{version}/{file}
 - 单二进制 + systemd 或容器；**不需要 docker daemon、不需要特权的 BPF/网络能力**。
 - 配置 TOML：`[[sources]]`（allowlist）、`[[targets]]`、`[ledger]`、`[auth]`、`[poller]`。
 - 密钥走 `${SEC_…}`（`WIST_HUB_SEC_FILE`），与其它服务同一套。
-- 运行位置：需要**同时**能访问 GitHub/ghcr 与各目标 registry 的机器（本次事故说明 GitHub 托管
-  runner 不满足这个条件）。
+
+### 11.1 运行主机：**香港（HK）**（已定）
+
+选 HK 的理由：它是少数能**同时**「快速出 GitHub、稳定进国内云 registry」的位置。
+GitHub 托管 runner 不满足前者与后者同时成立——那正是 2026-11-28 事故的根因。
+
+因此这台主机有下面这些硬要求：
+
+| 项 | 要求 |
+|---|---|
+| 出网 | `api.github.com`、`github.com`（Release assets）、`ghcr.io`，以及每个目标云 registry；**只出不进**（不开放公网入站） |
+| 管理面 | 只在内网 / VPN 内暴露；或干脆只跑 CLI（P0 允许 `wist-hub` 仅本地命令行） |
+| 凭据 | GitHub token（读 packages + releases）、TCR / ACR / SWR 各自的 **push** 凭据；只从密钥文件读 |
+| 磁盘 | 账本（P0 jsonl）+ 日志；P0 不在本地落整镜像（流式转发） |
+| 时钟 | NTP 必须开：TLS 验证与云端临时 token 都靠时钟 |
+| 观测 | 本机 Prometheus 抓取 `/metrics`，或由计算区远端抓取（单向） |
+
+**跨境注意**：HK → 国内 TCR 是跨境链路，P0 落地时先实测基线（拉取/推送吞吐、到每朵云的首字节时间），
+把结果写进本文档；若某朵云跨境不可用，则给它单独配「就近中转」目标（见下）。
+
+**可选目标（P1）**：HK 主机自身可以跑一个 Harbor 作为「境外/非大陆站点」的分发端点，
+与各云 registry 并列，站点按网络位置自选。
 
 ## 12. 分期
 
@@ -213,4 +233,6 @@ GET  /artifacts/{component}/{version}/{file}
 - [ ] 同步到一半 `kill -9`，重跑后已完成层零重传，最终仍 `ok`；
 - [ ] 把目标凭据改错 → 只有该目标 `failed(auth)`，其它目标 `ok`，错误里不带凭据明文；
 - [ ] 目标已存在同 tag 不同 digest → 默认拒绝（`tag_exists`），`--force` 才覆盖并留审计；
-- [ ] 源 tag 被移动（digest 变化）→ 账本标 `source_tag_moved`，不静默分发新内容。
+- [ ] 源 tag 被移动（digest 变化）→ 账本标 `source_tag_moved`，不静默分发新内容；
+- [ ] **在 HK 主机上实测并记录基线**：ghcr 拉取吞吐、到 TCR 的首字节时间与推送吞吐、
+      到每个其它目标云的同样两项（数据写回本节所在文档，作为后续容量与告警阀值的依据）。
