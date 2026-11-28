@@ -24,7 +24,7 @@ agentd（tc/eBPF）
   └─ FLOW 帧 ──► wparse tcp_1（framing=len）
                    └─ WPL agent_uplink_flow_frame → OML（补 `cust_id`）→ sink 分组 agent-flows
                         ├─ file_json_sink      → agent-flows.jsonl（本机底账 + 对账）
-                        └─ 证据连接器         → POST <FIELD_EVIDENCE_URL>/internal/flows
+                        └─（站点）证据连接器   → POST <FIELD_EVIDENCE_URL>/internal/flows
                                                      ▼
                                         evidence: pg-<cust>.flow_window（天分区）
                                                      ▼
@@ -107,13 +107,33 @@ agentd（tc/eBPF）
 | body 上限 | 4 MiB（一拍 4096 条 × ~700B ≈ 2.8 MB；留一倍余量） |
 | 单次最多记录数 | 4096（超过 400，让数据面调小 `batch_size`，不悄悄截断） |
 
-### 4.5 数据面配置（`wist-gateway-stack`）
+### 4.5 数据面配置
+
+**产品种子只做两件事**（其余归站点）：
 
 | 文件 | 内容 |
 |---|---|
-| `models/oml/agent_uplink/agent_uplink_flow_frame/adm.oml` | `cust_id = read(tenant_id) { _ : chars("unknown") }`；`body = read(body)` |
-| 连接器 | **复用** `wist-field-evidence`（同一服务，不另开类型）；sink 里覆盖 `endpoint` 到 `${FIELD_EVIDENCE_URL}/internal/flows`、`batch_size = 64` |
-| `topology/sinks/business.d/agent_flows.toml` | 分组 `agent-flows` 两个 sink：`file_json_sink`（底账）+ `wist-field-evidence` 覆盖到 `/internal/flows`（`drop_when_error = true`） |
+| `models/oml/agent_uplink/agent_uplink_flow_frame/adm.oml` | `cust_id = read(tenant_id) { _ : chars("unknown") }`（与 `agent_uplink_obs_dsnap` / `agent_uplink_ivsrep` 同一条写法） |
+| `topology/sinks/business.d/agent_flows.toml` | **只有 `file_json_sink`**（底账）。种子里不配任何 field 投递 |
+
+**向 field 的投递归站点 infra 仓** —— 这是栈里已有的门禁
+（`dev/tests/sinks-no-field-delivery.test.sh`）：种子是共享出厂配置，客户号 / field 主机 /
+端口都只属于某个站点；种子一旦带上 field 投递，新站点开箱就会往**别的**站点的 field 写，
+且升级时 `cp -an` 补种不会覆盖旧的 work 目录，删都删不干净。
+
+站点侧接法（在站点 infra 仓的 sink 里）：
+
+```toml
+[[sink_group.sinks]]
+name = "field-flows"
+connect = "wist-field-evidence"        # 连接器定义是「能力」，产品已带
+drop_when_error = true
+tags = ["sink:field"]
+
+[sink_group.sinks.params]
+endpoint = "${FIELD_EVIDENCE_URL:http://host.docker.internal:18800}/internal/flows"
+batch_size = 64
+```
 
 `drop_when_error = true`：流记录**不重发**（窗口事实，agentd 已经发完），rescue 堆起来
 没有意义；同分组的 file sink 就是底账。
@@ -229,7 +249,8 @@ GET /api/flows/peers?addr=&since=&until=
 
 1. **wist-evidence**：`0003_flow_window.sql` + `POST /internal/flows`（先 curl 灌数据即可验）；
 2. **wist-field-api**：`/api/flows` 只读接口（没有写入也能先上，返回空）；
-3. **wist-gateway-stack**：OML 补 `cust_id` + 连接器 `wist-field-flows` + 分组加 sink；
+3. **wist-gateway-stack**（产品）：OML 补 `cust_id`（种子只有 file sink）；
+   **站点 infra 仓**：给自己的 `agent-flows` 分组加 field sink（见 §4.5）；
 4. **现场**：确认站点租户已绑定（`WP_GLOBAL_TAGS` 里有 `tenant_id`），否则 `cust_id=unknown` 会被 400。
 
 旧数据面 / 旧 agent 不受影响：没有这个 sink 时，`agent-flows.jsonl` 照常落。
