@@ -74,8 +74,6 @@ actor AdminOperator {
   can AdminViewAgentPurpose
   can AdminClassifyAgent
   can AdminViewPurposeCoverage
-  can AdminViewAgentSoftware
-  can AdminViewSoftwareHoldings
   can AdminViewDiscoveryPolicies
   can CreateRolloutPlan
   can ListRolloutPlans

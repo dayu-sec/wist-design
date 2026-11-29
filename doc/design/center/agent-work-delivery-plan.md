@@ -16,7 +16,7 @@
 | 发现方向与周期策略 | `Discovery.Probe` 类型 + `wist-knowledge/aspect-policies.toml` 策展值；网关装载校验（七方向 / `[min,default,max]` / 基线不可关 / 平台闭集）并下发，agentd 应用后盖过内建默认周期。验证：`jumo verify` 0 error；`impl-check` 14 用例 0 warning；契约 24 / 网关 173 / agentd 338+2+45 全绿 |
 | 用途规则真机验证 | 用本机 906 个真实进程跑出 `MacDev`，置信度 90，依据可列（Xcode/mise/OrbStack） |
 | 事实摘要统一走数据面 + 落库 + 用途推断 | 摘要以 `OBSFACT:` 帧上报、网关订阅（内部明文端点 `POST /api/v1/ingest/agent-facts`）；控制面直报 `POST /api/v1/agent/facts` 已删；`agent_fact_summary` 覆盖式入库（网关自算 `content_digest` 幂等）；管理面 `GET /api/v1/admin/agents/{id}/purpose`。验证：`jumo verify` 10 passed（`AgentFactSummaryIngested`）；重启后数据面 `parse_stat`/`sink_stat` 全 success、库 revision 刷新 |
-| L1a 机械资产清单（`Control.Agent.Inventory`） | `agent_software_inventory` 表 + `DeriveSoftwareInventory` 派生步 + 两个查询端点（`GET /api/v1/admin/software`、`GET /api/v1/admin/agents/{id}/software`）；`jumo verify` 10 passed；`impl-check` 16 用例 0 warning；网关 `cargo test software` 6 passed |
+| L1a 机械资产清单（`Control.Agent.Inventory`，**2026-11-29 下线**） | 曾由 `agent_software_inventory` 表 + `DeriveSoftwareInventory` 派生步 + 两个查询端点支撑；现改由 DSNAP `governed_software[]` → atlas `software_instance`，页面在 field |
 
 ### 1.2 已设计、未实现
 
@@ -109,7 +109,13 @@
 **验收**：真实 mac 跑出 `MacDev`（置信度 90，依据可列）；改判后 `decided_by` 是人；
 mac 机器选 `LinuxCompute` 被拒。**依赖批次 2。**
 
-### 5.1 L1a 机械资产清单（网关侧；**已落地**）
+### 5.1 L1a 机械资产清单（网关侧；**已下线 2026-11-29**）
+
+> **2026-11-29 下线。** 软件资产统一在计算区（wist-atlas / field）看：agentd 把
+> `governed_software[]`（带包名与版本）放进 DSNAP，经数据面落 `software_instance`。
+> 网关这份「从事实摘要机械归并、无版本」的副本、两个查询端点与
+> `agent_software_inventory` 表一并移除（迁移 `0050` 显式 DROP）。
+> 下文保留作历史记录。
 
 背景与归属分层见 §8.2。一句话：清单是**集合视图**问题，网关有台账 + 全部事实，天生能做；但「识别」必须在采集侧（网关读不到目标机器的文件）。
 
@@ -214,7 +220,7 @@ mac 机器选 `LinuxCompute` 被拒。**依赖批次 2。**
 
 | 层 | 内容 | 归属 | 为什么 | 现状 |
 |---|---|---|---|---|
-| **L1a 机械归并** | 按路径聚成应用/组件；「按软件看机器」「按机器看软件」两个视图（名字来自路径，**无版本**）。模型 `Control.Agent.Inventory`：`AgentSoftwareEntry` / `SoftwareEntryKind`（`App`｜`Binary`）/ `AgentSoftwareInventory` / `SoftwareHoldings`；派生表 `agent_software_inventory`，派生步 `DeriveSoftwareInventory` | **网关** | 清单是**集合视图**问题，网关有台账 + 全部事实 → 天生能做；而且不接中心的部署也要有清单（「离线自足」，`agent-purpose-inference.md` §7） | **已落地** |
+| **L1a 机械归并** | 按路径聚成应用/组件；「按软件看机器」「按机器看软件」两个视图（名字来自路径，**无版本**）。模型 `Control.Agent.Inventory`：`AgentSoftwareEntry` / `SoftwareEntryKind`（`App`｜`Binary`）/ `AgentSoftwareInventory` / `SoftwareHoldings`；派生表 `agent_software_inventory`，派生步 `DeriveSoftwareInventory` | **网关** | 清单是**集合视图**问题，网关有台账 + 全部事实 → 天生能做；而且不接中心的部署也要有清单（「离线自足」，`agent-purpose-inference.md` §7） | **已下线（2026-11-29）** |
 | **L1b 识别** | 软件名 + 版本 + vendor（macOS 读 `Info.plist` / `pkgutil`；Linux 读 `/var/lib/dpkg/status`、`rpm -q`） | **采集侧（agentd）** | **网关读不到目标机器上的文件** —— 识别必须在有文件的那一端。这是**探针工作**，不是算力/位置问题 | 缺（同 `B118`/`B119`） |
 | **L2 归一化 + 漏洞关联** | CPE / purl 映射、CVE 挂载 | 中心 | KB 大且**高频变**（漏洞情报天天变）→ 不能下发到 N 台网关：**不是算力问题，是策展数据的分发成本** | 未做 |
 | **L3 长历史 + 明细** | 软件何时出现/消失、原文快照 | 中心（**不在网关库**） | 追加写 + 大表，与网关状态库访问模式相反（§8.1） | 未做 |

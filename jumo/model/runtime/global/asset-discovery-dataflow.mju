@@ -22,8 +22,8 @@ dataflow AssetDiscoveryDataFlow {
   meta {
     label zh "资产发现数据流"
     label en "Asset Discovery Data Flow"
-    summary zh "agentd 采集事实、压成摘要，以 OBSFACT 帧上报数据面；数据面作发布/订阅中枢，网关订阅并派生出用途建议与 L1a 软件清单，并回 ACK。"
-    tags "reporting", "discovery", "agent-fact", "inventory"
+    summary zh "agentd 采集事实、压成摘要，以 OBSFACT 帧上报数据面；数据面作发布/订阅中枢，网关订阅并派生出用途建议，并回 ACK。"
+    tags "reporting", "discovery", "agent-fact"
   }
 
   // 事实摘要的上行载荷（契约对象，正文原样透传；契约见 Reporting.Protocol）。
@@ -32,9 +32,8 @@ dataflow AssetDiscoveryDataFlow {
   node<external> WarpParseDataPlane
   // 网关订阅端：校验 / 判重 / 入库 / 派生的那一条流。
   node<flow> IngestAgentFactSummaryFlow
-  // 网关库里的三张派生表（覆盖式，非追加）。
+  // 网关库里的两张派生表（覆盖式，非追加）。
   node<resource> Control.AgentFactSummary
-  node<resource> Control.AgentSoftwareEntry
   node<resource> Control.PurposeSuggestion
 
   // agentd → 数据面：把摘要发成 `OBSFACT:` 帧（TCP 上行）。
@@ -48,13 +47,9 @@ dataflow AssetDiscoveryDataFlow {
     data ReportAgentFactSummary
   }
 
-  // 网关订阅端：内容变时覆盖写事实摘要，并派生清单行与用途建议。
+  // 网关订阅端：内容变时覆盖写事实摘要，并派生用途建议。
   edge<write> IngestAgentFactSummaryFlow -> Control.AgentFactSummary {
     data Control.AgentFactSummary
-  }
-
-  edge<write> IngestAgentFactSummaryFlow -> Control.AgentSoftwareEntry {
-    data Control.AgentSoftwareEntry
   }
 
   edge<write> IngestAgentFactSummaryFlow -> Control.PurposeSuggestion {

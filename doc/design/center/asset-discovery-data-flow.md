@@ -2,9 +2,12 @@
 
 把「发现」到「清单 / 用途」的落地路径画清楚：**一次上报，多个消费者**。本文只描述**当前已通**的链路与缺口，不描述待做形态。
 
-> 两个词别混：**「发现」**是 agentd 的探针（本机事实）；**「资产清单」**是网关对事实摘要做的 **L1a 机械归并**。
-> 发现侧同时产出**摘要**（控制面，喂用途推断/L1a）与**原文快照**（数据面，喂 `wist-atlas`）；
-> 清单仍完全在网关算，不因原文通道而改变。
+> 两个词别混：**「发现」**是 agentd 的探针（本机事实）；**「资产清单」**曾由网关对事实摘要做 **L1a 机械归并**。
+> 发现侧同时产出**摘要**（控制面，喂用途推断）与**原文快照**（数据面，喂 `wist-atlas`）。
+>
+> **2026-11-29 变更：L1a 网关侧归并已下线。** 软件资产改由 DSNAP 的 `governed_software[]`
+> （agentd 采集、带包名与版本）经数据面落到 `wist-atlas` 的 `software_instance`，页面在计算区 field 看；
+> 网关不再保留一份「从事实摘要机械归并、无版本」的副本（两套口径迟早漂）。下文带 L1a 的段落保留作历史说明。
 
 ## 1. 全链路
 
@@ -43,12 +46,10 @@ flowchart TD
     CORE["ingest_fact_summary：网关自算 digest 判重"]
     ING --> CORE
     CORE --> T1[("agent_fact_summary（覆盖式一台一条）")]
-    CORE --> T2[("agent_software_inventory（L1a）")]
     CORE --> T3[("purpose_suggestion")]
   end
 
-  T1 --> PG["管理面 / 页面：/admin/software 等"]
-  T2 --> PG
+  T1 --> PG["管理面 / 页面：/admin/purpose 等"]
   T3 --> PG
 ```
 
@@ -70,8 +71,8 @@ flowchart TD
 | 分流（原文） | `data-plane/topology/sinks/business.d/agent_dsnap.toml` | `sink_group agent-dsnap`，`oml=["agent_uplink_obs_dsnap"]` → `agent-dsnap.jsonl` |
 | 原文消费 | `wist-atlas/scripts/wist-snapshot-to-atlas.py`（P0）| `ReportDiscoverySnapshot` → `atlas.in.edge.v1`（hosts/interfaces/processes）→ `import-jsonl` |
 | 校验 | `wist-gateway/src/api/ingest.rs` | 只做两件正确性检查：`agent_id`/`instance_id` 对得上登记表、**信封自称 == 正文自称**（**不是认证**） |
-| 派生 | `src/api/agent_ops.rs` | `ingest_fact_summary`：网关**自算** `content_digest` → 判重 → 覆盖写 `agent_fact_summary`；内容变才 `refresh_software_inventory`（`app/inventory.rs::derive_inventory`）+ 重跑用途推断 |
-| 展示 | `src/api/software_ops.rs` 等 | 「按机器看软件」「按软件看机器」「用途」三类视图 |
+| 派生 | `src/api/agent_ops.rs` | `ingest_fact_summary`：网关**自算** `content_digest` → 判重 → 覆盖写 `agent_fact_summary`；内容变才重跑用途推断 |
+| 展示 | `src/api/admin_ops.rs` 等 | 「用途」类视图（软件资产页已下线，改在计算区 field 看） |
 
 **控制面**（与上行无关，只给周期）：agentd 拉 `POST /api/v1/agent/discovery-policies:poll` 拿各方向观测周期；网关未配表回 503，agentd 用内建默认值。它**不接管探针开关**。
 
