@@ -328,6 +328,7 @@ snapshot: DiscoverySnapshot
   - `resources[]`
   - `targets[]`
   - `executables[]`（软件指纹，按部署位；见 §7.4。旧 agentd 不带此字段）
+  - `governed_software[]`（值得治理的软件资产，按部署位；见 §7.5。旧 agentd 不带此字段）
 - `meta.json` 中的额外本地缓存字段不要求原样进入线上协议
 
 ---
@@ -341,6 +342,7 @@ snapshot: DiscoverySnapshot
 - `DiscoverySnapshot` 中的 `resources[]`
 - `DiscoverySnapshot` 中的 `targets[]`
 - `DiscoverySnapshot` 中的 `executables[]`（仅声明了 `fingerprint:sha256` 的 agentd）
+- `DiscoverySnapshot` 中的 `governed_software[]`（见 §7.5；旧 agentd 不带此字段）
 - 与该快照强绑定的版本与时间字段
 
 ### 7.2 不建议直接上传的内容
@@ -504,6 +506,65 @@ ClaimedPackage {
 注意第三条的 `anchor_value` 是启动脚本，但 `identity` 是 **`libs/kafka_2.13-3.7.0.jar` 的 hash**——
 这正是 §6.2「JVM 必须排第一」与「主文件要选带版本语义的那个」两条规则的结果；
 两边（边缘选主文件 / 库里 `main_file`）不对齐，命中率会静默归零。
+
+### 7.5 软件资产块（`governed_software[]`）
+
+> 2026-11 定。与 §7.4 的 `executables[]` **不是同一份东西，本期不合并**。
+
+**两者回答的问题不同，记录粒度也不同。**
+
+| | `executables[]`（§7.4） | `governed_software[]`（本节） |
+| --- | --- | --- |
+| 回答的问题 | 「这个二进制是不是官方制品」 | 「这台机器上哪些软件值得管、什么版本」 |
+| 记录粒度 | 一份主二进制（按部署位） | 一个部署位上的软件（同一 unit 的多个进程聚成一行） |
+| 身份 | `artifact_id = sha256:…` | 本期**不采 hash** |
+| 身份缺失由谁判定 | 边缘填 `identity_missing_reason` | atlas 落库时置 `identity_missing_reason` |
+| 消费者 | 软件指纹校验（后续阶段） | 资产目录 `software_instance` / field「按软件看机器」 |
+
+字段（`wist-contracts/src/discovery.rs` 的 `GovernedSoftware`）：
+
+```text
+GovernedSoftware {           // snapshot.governed_software[]
+  anchor_kind       // systemd_unit | container | app_bundle | argv0 | install_root | socket
+  anchor_value
+  executable        // 主可执行文件；取不到为空串
+  listeners[]       // { protocol, bind_ip, port }；只收稳定端口（临时端口段不算服务）
+  package_name      // 包名，如 postgresql-16；取不到为空串
+  version           // 声称版本，原样保留；取不到为空串
+  source            // path_package | probe | image_tag | unknown
+  roles[]           // exposed_service | business_runtime | middleware | runtime | agent
+  reasons[]         // listener | governance_class
+}
+```
+
+**为什么塞进 DSNAP，而不是新开帧**：语义上软件就是发现快照里的对象（host 上发现了什么），
+新开帧只会多一条要维护的路由、保留策略和升级顺序，收益是零。
+
+**为什么不与 `executables[]` 合并**：
+
+- 失效节奏不同：`executables[]` 随二进制 hash 变，`governed_software[]` 随包版本与服务拓扑变；
+- 可信度语义不同：前者是「hash 比对结论」，后者是「声称版本」。混在一行会让「没采 hash」
+  和「hash 不匹配」长得一样，§7 的结论分级直接失效；
+- 关联只需 `(host, anchor_kind, anchor_value)`，需要时 join，字段不复别。
+
+**`reported` 语义（清扫前提）**：`governed_software` 键**不存在** = 旧 agentd / 没采，
+**不触发清扫**；键在但数组为空 = 这台机确实没有值得管的软件，**触发清扫**。
+atlas 适配层用 `Option<Vec<_>>` 而不是 `Vec + skip_serializing_if`，就是为了让这两种情况在 wire 上可区分。
+
+**与 `ExecutableEvidence` 的关系**：同一部署位在两边各有一行，`anchor` 相同；
+`governed_software[].executable` 与 `ExecutableEvidence.identity.path`（§7.4.4 只在异常时才带）
+**不保证相等**，也不要互相覆盖。将来做指纹校验以 `executables[]` 为准，做资产展示以本节为准。
+
+**上限**：agent 侧截断为 256 条/快照（`MAX_UNITS`），超了记 `GovernedSoftwareTruncated` 日志；
+包索引缓存 30 min TTL，读包失败 60 s 后再试。不采全量包清单（2026-11-07 已定）。
+
+**平台差异**：Linux 从 dpkg/rpm 取包名与版本；容器内不借宿主包库；macOS 从 `.app` 的
+`Contents/Info.plist` 取包名与版本（`CFBundleDisplayName`/`CFBundleName` +
+`CFBundleShortVersionString`/`CFBundleVersion`，`source = probe`），读不到就不猜 ——
+这些行到中心后只计入 `unnamedHostCount`，不进「按软件」列表。
+
+**升级顺序**：新 agentd 会带这个键（为空也带），因此读取方必须容错。atlas 适配层已按容错
+结构解析；网关只做分组路由，不解析 DSNAP 内容。严禁给旧版 atlas 适配层灌新帧。
 
 ---
 
