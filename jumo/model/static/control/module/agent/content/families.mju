@@ -24,15 +24,18 @@ variant CollectionFamily {
   meta {
     label zh "采集面"
     label en "Collection Family"
-    summary zh "工作内容的分类面（**闭集**，共 25 个）：登录、提权、软件变更、服务、崩溃、网络、重启、系统杂项、指标、容器日志、流量检测、网络流记录、关键进程指标、容器指标，以及 macOS 侧重、Linux 侧重与外部系统指标的面。面描述**需求**（要看见什么类别的事件），不是**载体**（从哪个文件/接口拿）；只增不改名，改名即新面 + 旧面 deprecated。"
+    summary zh "工作内容的分类面（**闭集**，共 26 个）：登录、提权、软件变更、服务、崩溃、网络、重启、系统杂项、应用日志、指标、容器日志、流量检测、网络流记录、关键进程指标、容器指标，以及 macOS 侧重、Linux 侧重与外部系统指标的面。面描述**需求**（要看见什么类别的事件），不是**载体**（从哪个文件/接口拿）；只增不改名，改名即新面 + 旧面 deprecated。"
     tags "control", "collection", "content"
   }
 
   // 跨平台：LoginSession 登录/退出与会话（含认证）、PrivilegeExecution 提权与命令执行、
   // SoftwareChange 系统与软件变更、ServiceLifecycle 服务生命周期（launchd/systemd）、
   // CrashPanic 崩溃与内核 panic、NetworkFirewall 网络/防火墙/WiFi、RebootPower 关机重启、
-  // MiscSystem 系统杂项、HostMetrics 主机指标。
-  LoginSession PrivilegeExecution SoftwareChange ServiceLifecycle CrashPanic NetworkFirewall RebootPower MiscSystem HostMetrics
+  // MiscSystem 系统杂项、HostMetrics 主机指标、
+  // ApplicationLog 应用日志（**没有知识库单元**：采集目录由管理 API 按主机配置，
+  //   物化成一个固定单元 `application-log`；它描述的是“业务应用自己的日志”，
+  //   与 MiscSystem（系统杂项）量级/保留期/消费者都不同，所以单开一面）。
+  LoginSession PrivilegeExecution SoftwareChange ServiceLifecycle CrashPanic NetworkFirewall RebootPower MiscSystem HostMetrics ApplicationLog
 
   // macOS 侧重：PrivacyTcc 隐私授权与 Keychain、GatekeeperQuarantine 隔离来源、
   // DevToolchain 开发工具链（Homebrew/Xcode/容器/包管理器/IDE）。

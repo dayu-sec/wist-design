@@ -34,7 +34,7 @@
 
 ## 2. 闭集与维护规矩
 
-**共 25 个**（清单见 §3）。三条规矩：
+**共 26 个**（清单见 §3）。三条规矩：
 
 1. **只增不改名。** 面名一旦进入协议（数据帧 / 记录 / 接口），改名就是**破坏性变更**：
    历史数据里那个值会变成"不存在的面"，按面统计与回溯都会断。
@@ -47,7 +47,7 @@
 **谁校验**：网关装载采集目录时按词表拒未知面 —— 面名写错会**报错**，不会被静默收下；
 词表本身还要过**追加式校验**（不得删除 / 改名 / 复用已退场 ID）。
 
-## 3. 面一览（25 个）
+## 3. 面一览（26 个）
 
 > 「载体」一列只是让你知道**大概从哪来**，会随系统版本与策展变；**以 `catalog.toml` 为准**。
 > 同一个面也可能有多个载体（如 `NetworkFirewall` 的 macOS 侧 = `wifi.log` + 统一日志 `com.apple.alf`）。
@@ -62,6 +62,7 @@
 | `NetworkFirewall` | 网络 / 防火墙 / WiFi | 两平台 | mac: `wifi.log` + 统一日志 `com.apple.alf`；linux: `nft-ruleset`、`iptables-save` |
 | `RebootPower` | 关机重启 | 两平台 | mac: `shutdown_monitor.log`；linux: `journalctl-shutdown`、`last-reboot` |
 | `MiscSystem` | 系统杂项 | 两平台 | mac: `fsck_apfs*`、`cups/*`、`apache2/*`；linux: `cron`、`alternatives.log` |
+| `ApplicationLog` | 业务/自建应用的文本日志（按主机指定的**目录 + 可选后缀**） | 两平台 | **无知识库单元**：目录由管理 API 按主机配置，网关物化成 `application-log-<source_id>` 单元 |
 | `HostMetrics` | 主机指标（负载 / 内存 / 磁盘容量 / 开机时长） | 两平台 | `MetricInterval 15s` |
 | `PrivacyTcc` | 隐私授权与 Keychain | macOS | `sqlite-snapshot(TCC.db)` |
 | `GatekeeperQuarantine` | 隔离来源（Gatekeeper） | macOS | 统一日志 `syspolicyd` |
@@ -86,7 +87,7 @@
 
 | 且法 | 数量 | 例子 |
 | --- | --- | --- |
-| 事件 / 领域 | **25** | `LoginSession`、`CrashPanic`、`DatabaseService`、`HostMetrics` |
+| 事件 / 领域 | **26** | `LoginSession`、`CrashPanic`、`DatabaseService`、`HostMetrics` |
 | 外部产品名 | **0**（在用） | — |
 
 合并的**硬边界**是三条同时成立，否则不能合：
