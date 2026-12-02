@@ -119,10 +119,13 @@ variant GatewayInstanceLifecycleState {
     tags "gateway", "lifecycle", "provisioning"
   }
 
+  // 接入进度，单向推进：创建 → 发证 → 首次上报。
+  // `Linked` 的含义是「已接入并在上报」——旧名 `Running` 被误读成「正在运行」，
+  // 但它只在收到状态上报时置位、从不回退，掉线三个月的机器也仍是这个值。
   Provisioned
   Initializing
-  Running
-  Failed
+  Linked
+  // 旧值 `Failed` 没有任何写入方（见 docs/design/gateway-instance-states.md G1），已移除。
 }
 
 struct GatewayInstance {
