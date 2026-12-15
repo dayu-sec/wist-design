@@ -83,7 +83,7 @@ Linux 上是完全不同的文件，但都是同一类需求。调查面描述�
 
 > **已建模**（2026-10-31）：`jumo/model/static/control/module/agent/investigation/`
 >
-> * `variant InvestigationSurface` —— 题的闭集（Disk / Load / Accounts / Persistence / Exposure / TelemetryHealth）；
+> * `variant InvestigationSurface` —— 题的闭集（Disk / Load / Accounts / Persistence / Exposure / TelemetryHealth / Logins）；
 > * `variant InvestigationSection` —— 节的闭集（`disk.filesystems`、`accounts.passwords`、`telemetry.sources`…），
 >   `finding.id` 就是它的协议形态；
 >   **例外**：节前缀通常等于面 id，但 `telemetry-health` 的节前缀是 `telemetry.`

@@ -10,7 +10,7 @@ variant InvestigationSurface {
   meta {
     label zh "调查面"
     label en "Investigation Surface"
-    summary zh "可执行的一次性调查题目（闭集）：磁盘、负载、账号与授权、持久化、暴露面、遥测健康。面描述**要问清什么**（问题），不是数据源（从哪读）；只增不改名，语义变了就出新面。"
+    summary zh "可执行的一次性调查题目（闭集）：磁盘、负载、账号与授权、持久化、暴露面、遥测健康、登录历史。面描述**要问清什么**（问题），不是数据源（从哪读）；只增不改名，语义变了就出新面。"
     tags "control", "agentd", "investigation"
   }
 
@@ -19,8 +19,9 @@ variant InvestigationSurface {
   Disk Load
 
   // 安全向（先只做 Linux）：Accounts 账号与授权（谁能登录、谁能提权）；
-  // Persistence 持久化（重启后什么会自己起来）；Exposure 暴露面（谁在听、绑在哪）。
-  Accounts Persistence Exposure
+  // Persistence 持久化（重启后什么会自己起来）；Exposure 暴露面（谁在听、绑在哪）；
+  // Logins 登录历史（成功/失败登录、最后登录与当前会话，wtmp/btmp/lastlog/utmp）。
+  Accounts Persistence Exposure Logins
 
   // 两平台：TelemetryHealth 遥测健康（我们瞎了多久：源还在产出吗、积压送得出去吗）。
   // 协议值是 `telemetry-health`（带连字符）——它是面 id，不是节前缀；节前缀是 `telemetry.`。
@@ -56,6 +57,10 @@ variant InvestigationSection {
 
   // exposure：监听端口与绑定范围（只出证据，不做安全判定）。
   ExposureListeners
+
+  // logins：最近成功登录 | 失败登录按来源聚合 | 每个可登录账号的最后登录 |
+  // 当前会话（来源/空闲/pid）| 记录完整性（wtmp 为空或最早记录晚于开机）。
+  LoginsRecent LoginsFailed LoginsLast LoginsSessions LoginsIntegrity
 
   // telemetry-health：每个配置输入的最近提交与可读性 | spool 积压（到上限会 pause）|
   // 采集闸门（输出是否关闭、全局 seq 高水位多久没动）。

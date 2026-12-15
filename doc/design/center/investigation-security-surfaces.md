@@ -60,6 +60,7 @@
 | 分组 | id | 一句话问题 | 平台 | 特权 | 成本 | 敏感度 | 档位 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 身份与权限 | `accounts` | 谁能在本机登录、谁能提权 | 两平台 | root 必需 | ms | identities | P0 |
+| 身份与权限 | `logins` | 谁从哪登录过、失败过，现在还在不在 | Linux | root 更完整（btmp） | ms | identities | P0 |
 | 身份与权限 | `privilege` | 本地提权面：SUID / capabilities / PATH | 两平台 | 部分 | seconds | paths | P1 |
 | 持久化 | `persistence` | 重启后还有什么会自己跑起来 | 两平台 | root 更完整 | ms | paths | P0 |
 | 暴露面 | `exposure` | 哪些端口对外、防火墙默认策略 | 两平台 | 部分 | ms | paths | P1 |
@@ -91,6 +92,20 @@
 | `finding.coverage` + `report.limits` | 读不到的清单（`/etc/shadow`、`sudoers` 等）与“以 root 重跑”的提示 | 该节 → `unknown` |
 
 非 root 跑这一题时，`passwords` / `sudoers` 整节是 `unknown`，不是 `ok`——见 §4.1。
+
+**`logins`** —— 只看本机记账文件，不读 `auth.log` / `secure` 正文，不 exec `last` / `lastb` / `who`。
+
+| 节 | 证据 | 判定 |
+| --- | --- | --- |
+| `logins.recent` | `/var/log/wtmp`（含轮转 `wtmp.1`）成功登录：用户、来源、终端、登录/登出或 `still logged in` | 证据 |
+| `logins.failed` | `/var/log/btmp` 失败登录按来源 IP 聚合（次数、首末时间、尝试过的用户名） | 有失败 → WARN |
+| `logins.last` | `/var/log/lastlog` + `/etc/passwd` 每个可登录账号的最后登录时间与来源 | 证据 |
+| `logins.sessions` | `/var/run/utmp` 当前会话：用户、来源、登录时间、空闲时长、会话首进程 pid | 证据 |
+| `logins.integrity` | `wtmp` 存在但为空，或最早记录晚于系统启动时间 | 异常 → WARN |
+
+参数：`since`（unix 秒，可选）、`limit`（每节条数，默认 50）、`source`（IP / CIDR，可选，只返回命中的来源）。
+非 root 读不到 `btmp` 时，`logins.failed` 整节是 `unknown` 并写明需要 root；来源 IP 不掩码，
+用户名按 `identities` 档处理。轮转后的 `wtmp.1` 也读取，单文件上限 8 MiB 并如实写入 `limits`。
 
 **`privilege`** —— 本地提权面，安全价值高于“谁在吃 CPU”。
 

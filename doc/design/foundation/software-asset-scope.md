@@ -47,7 +47,7 @@
 | 生产库（27 张表） | `host_inventory` / `process_runtime_state` / `container_runtime` / `service_*` / `instance_endpoint` / `network_*` / `responsibility_assignment` —— **没有 software / package / artifact / vulnerability** |
 | 领域模型 `ObjectKind` | business / system / subsystem / service / networkDomain / networkSegment / hostNetAssoc / cluster / namespace / workload / pod / host / subject / serviceInstance / runtimeBinding —— **无软件变体** |
 | 摄入契约 `Extracted*`（10 组） | 无 software |
-| edge 采集 | investigation 主题只有 `disk / load / accounts / persistence / exposure / telemetry-health`，**没有软件清单采集** |
+| edge 采集 | investigation 主题只有 `disk / load / accounts / persistence / exposure / telemetry-health / logins`，**没有软件清单采集** |
 | roadmap | `P2-08 software normalization 基础模型`、`P2-09 vulnerability finding` 均为 `todo` |
 
 `wist-atlas/README.md` 开头把 software / vulnerability 写成定位 —— 那是**目标态**，不是现状。
