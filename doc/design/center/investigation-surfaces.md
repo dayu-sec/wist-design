@@ -356,7 +356,7 @@ agentd 侧 schema：`wist.extfact.process/v1`；Atlas 输入沿用 `atlas.in.<fa
   "observed_at": "2026-12-16T15:40:00Z",
   "command_id": "cmd-...",
   "topic": "process",
-  "host": { "host_name": "node-02", "machine_id": "hostname:node-02" },
+  "host": { "host_name": "node-02", "machine_id": "6f1c2d3e4b5a69788796a5b4c3d2e1f0" },
   "processes": [
     {
       "pid": 1234,
@@ -373,7 +373,8 @@ agentd 侧 schema：`wist.extfact.process/v1`；Atlas 输入沿用 `atlas.in.<fa
 约定：
 
 - **身份**：`identity` 是**必填非空字段**，必须与 discovery 的进程身份令牌同源
-  （Linux `linux_proc_start:<ticks>`、macOS `ps_lstart:...`、Windows `windows_create_time:<100ns>`）；
+  （Linux `linux_proc_start:<ticks>`、macOS `ps_lstart:...`、Windows 进程启动时刻秒数
+  `start_time.to_string()`，与 discovery Windows 进程面同一规则）；
   `start_time` 只作展示/校验，不用于单独判身份。现有 `process.list` 的 `start_time_unix`
   与 discovery 令牌格式不同，实装时必须统一成 `identity`；取不到 `identity` 的进程
   干脆不产出扩展事实条目，不允许有空 identity 的合法报文。
@@ -393,9 +394,13 @@ agentd 侧 schema：`wist.extfact.process/v1`；Atlas 输入沿用 `atlas.in.<fa
 
 ### 8.3 传输与 Atlas 合并语义
 
-- 扩展事实走数据面上行（与 `DSNAP` / `IVSREP` 同一套信封与 `seq`），但**单独记录/帧路由**，
-  不与 `IVSREP` 混用（消费者与保留策略不同）；由 wparse 新增 sink 路由到 Atlas 的
-  `POST /internal/atlas`（或后续专用 ingest 入口）。
+- 扩展事实走数据面上行（与 `DSNAP` / `IVSREP` 同一套信封与 `seq`），**复用现有 ` DSNAP: `
+  帧标记与 sink 路由**，不新增帧类型，也不改 `wp-rules` / `wp-infra`：
+  - 帧信封 `schema` 设为 `atlas.in.extfact.v1`（不是默认 `v1`）；数据面 OML
+    `agent_uplink_obs_dsnap` 会把信封 `schema` 原样抄进 sink 记录，Atlas
+    `convert_sink_line` 据此分发到 `atlas.in.extfact.v1` 适配器；
+  - 正文仍是 `wist.extfact.process/v1` JSON；
+  - 与 `IVSREP` 共用同一条数据面 sink 与同一个 `seq` 空间（先持久化高水位再发）。
 - Atlas 侧不把它当 DSNAP 快照处理：**不参与 discovery 的 presence / `stale_at` 清扫**。
   调查没覆盖到的进程不能被标死，已消失进程也不能被调查事实复活。
 - **建议落点**：独立 `process_extended_fact` 表/投影，按进程身份关联；进程视图查询时合并。
@@ -418,9 +423,9 @@ agentd 侧 schema：`wist.extfact.process/v1`；Atlas 输入沿用 `atlas.in.<fa
 | 阶段 | 内容 | 仓 |
 | --- | --- | --- |
 | 1 | `process` 调查题 / 调查任务完成时产出 `wist.extfact.process/v1`（含必填 identity、executable，及 ppid、account、start_time）；报告仍走 IVSREP | `wist-agentd` |
-| 2 | 数据面新增扩展事实记录/帧路由到 Atlas（独立于 evidence 与 DSNAP） | `wp-rules` / `wp-infra` / 数据面 |
+| 2 | 数据面复用现有 ` DSNAP: ` 帧路由（信封 `schema=atlas.in.extfact.v1`）；无需改 `wp-rules` / `wp-infra` | 数据面（现有） |
 | 3 | Atlas 新增 `atlas.in.extfact.v1` 提取、独立扩展事实存储与合并查询、OpenAPI/前端展示及来源时间 | `wist-atlas` |
 | 4 | 端到端验收：部分调查不影响其他主机进程；不改变 `stale_at`；PID 复用按 identity 不误合并；discovery 下轮不覆盖扩展字段；多租户隔离 | 三仓 + 数据面 |
 
-兼容顺序：**Atlas ingest/存储先能接收与合并扩展事实 → wparse 再路由 → 最后 agentd 产出**；
-旧 agentd 不产出扩展事实时 Atlas 行为与现状一致。
+兼容顺序：**Atlas ingest/存储先能接收与合并扩展事实 → 最后 agentd 产出**（复用现有 DSNAP
+路由直通，无需改 wparse）；旧 agentd 不产出扩展事实时 Atlas 行为与现状一致。
