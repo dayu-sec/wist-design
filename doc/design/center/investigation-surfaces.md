@@ -321,3 +321,106 @@ agentd 侧已实现（0.11.0），网关/数据面侧的 WPL/OML/sink 与落库�
 4. **命名**：采集面的"就绪度"已经叫"面就绪度"，调查面的能力检查不能再用这个词（建议叫
    **"调查能力"** / `investigation_capabilities`），避免两个闸被混成一个。
 5. 批量调查（一次对 N 台发起）要不要做：可以做，但必须有 G3 配额，否则一次点击就是一次舰队级 IO 风暴。
+
+## 8. 扩展事实（ExtendedFact）
+
+> 状态：**设计决策**（2026-12-16）。首期只做进程（`process`）扩展事实；不改变调查报告的既有通道。
+
+### 8.1 背景与定位
+
+调查任务能拿到 discovery 周期性快照没有的字段（如 `process.list` 的 `ppid` / 账号 / 真实启动时间 / `executable`）。
+现状里这些数据只随调查报告（` IVSREP: ` → evidence）走，**不会合并进 Atlas**，所以 Atlas 进程视图
+（issue #6）仍然缺字段。
+
+决定引入**扩展事实（ExtendedFact）**：
+
+```text
+调查任务完成
+  ├─ 调查报告 Report      → IVSREP → evidence（原文、审计、敏感度保留；保持不变）
+  └─ 扩展事实 ExtendedFact → 数据面 → Atlas（结构化资产事实，合并进进程视图）
+```
+
+- 扩展事实是**调查任务的产物**，不是 discovery 快照，也不是证据报告正文。
+- 首期只在**专门的 `process` 调查题**完成时产出（复用现有 `process.list` 的采集实现）。
+  `exec` 的 `process.list` 保持按需回显，不自动写 Atlas；避免每次 exec 调用都产生资产写入。
+- 扩展事实只做 Atlas 的 **enrich（补全/更新）**，不承担进程存活/清单的权威来源。
+
+### 8.2 数据形状（首版）
+
+agentd 侧 schema：`wist.extfact.process/v1`；Atlas 输入沿用 `atlas.in.<family>.v1` 规则，
+由数据面/转换层映射为 `atlas.in.extfact.v1`。
+
+```json
+{
+  "schema": "wist.extfact.process/v1",
+  "observed_at": "2026-12-16T15:40:00Z",
+  "command_id": "cmd-...",
+  "topic": "process",
+  "host": { "host_name": "node-02", "machine_id": "hostname:node-02" },
+  "processes": [
+    {
+      "pid": 1234,
+      "identity": "linux_proc_start:...",
+      "executable": "/usr/bin/nginx",
+      "ppid": 1,
+      "account": { "kind": "unix-uid", "id": "0", "name": "root" },
+      "start_time": 1765790000
+    }
+  ]
+}
+```
+
+约定：
+
+- **身份**：`identity` 是**必填非空字段**，必须与 discovery 的进程身份令牌同源
+  （Linux `linux_proc_start:<ticks>`、macOS `ps_lstart:...`、Windows `windows_create_time:<100ns>`）；
+  `start_time` 只作展示/校验，不用于单独判身份。现有 `process.list` 的 `start_time_unix`
+  与 discovery 令牌格式不同，实装时必须统一成 `identity`；取不到 `identity` 的进程
+  干脆不产出扩展事实条目，不允许有空 identity 的合法报文。
+- **匹配键**：Atlas 侧**唯一**匹配键是 `(tenant, host, pid, identity)`；
+  不提供仅按 `(host, pid)` 或 `(host, pid, start_time)` 的兜底（PID 复用会误合并）。
+- **首期字段**：`identity`（必填）、`pid`、`executable`（必填非空）、`ppid`、`account.kind/id/name`、`start_time`。
+- **值域校验**：契约结构只锁键集（`deny_unknown_fields`）；`schema` / `topic` 精确匹配、
+  账号 `kind` 闭集（`unix-uid` / `windows-sid`）、必填非空由契约提供的 `validate()` 在
+  反序列化后校验，消费方（Atlas / 测试）必须调用。
+- **主机定位**：`host.machine_id` 可选；缺失时按 `host_name` 定位主机，
+  两者都存在时以 `machine_id` 为准。
+- **不进首期**：
+  - `process_state` / `memory_rss`：属于 `process_metrics` → Atlas telemetry 链路，单独接通；
+  - `command_line`：留在调查报告/按需调查能力里，按 §7.3 的脱敏策略处理；若后续要放进扩展事实，
+    必须显式经过 `redaction-policy.toml` 脱敏、截断和敏感度判定，并默认关闭。
+- **溯源**：必带 `observed_at`、`command_id`、`topic`；Atlas 侧保存来源与观测时间。
+
+### 8.3 传输与 Atlas 合并语义
+
+- 扩展事实走数据面上行（与 `DSNAP` / `IVSREP` 同一套信封与 `seq`），但**单独记录/帧路由**，
+  不与 `IVSREP` 混用（消费者与保留策略不同）；由 wparse 新增 sink 路由到 Atlas 的
+  `POST /internal/atlas`（或后续专用 ingest 入口）。
+- Atlas 侧不把它当 DSNAP 快照处理：**不参与 discovery 的 presence / `stale_at` 清扫**。
+  调查没覆盖到的进程不能被标死，已消失进程也不能被调查事实复活。
+- **建议落点**：独立 `process_extended_fact` 表/投影，按进程身份关联；进程视图查询时合并。
+  不直接写 `process_runtime_state` 的 discovery 列——当前 `materialize_processes` 每次快照都会
+  重写这些字段，直接写同列会被下一轮 discovery 覆盖回 `NULL`。若坚持同表，则必须把
+  `UPSERT_PROCESS_RUNTIME_STATE` 改为字段级保留并定义来源优先级。
+- 冲突/新鲜度：同一进程同字段按 `observed_at` 新者生效；旧调查事实不覆盖新 discovery。
+- 目标进程不存在时：首期**只 enrich 已存在进程**；匹配不到记指标/日志，不新建“只有调查来源”
+  的进程行（进程清单与存活语义仍由 discovery 负责）。
+
+### 8.4 安全与边界
+
+- 调查报告原文仍按既有敏感度留在 evidence；扩展事实只承载资产属性，带 `command_id` / `topic`
+  可反查报告。
+- `account` / `ppid` / `start_time` / `executable` 是资产元数据；`command_line` 默认不进入扩展事实。
+- 扩展事实不改变调查面的只读契约（R1）与三道闸（G1/G2/G3）。
+
+### 8.5 落点与发布顺序
+
+| 阶段 | 内容 | 仓 |
+| --- | --- | --- |
+| 1 | `process` 调查题 / 调查任务完成时产出 `wist.extfact.process/v1`（含必填 identity、executable，及 ppid、account、start_time）；报告仍走 IVSREP | `wist-agentd` |
+| 2 | 数据面新增扩展事实记录/帧路由到 Atlas（独立于 evidence 与 DSNAP） | `wp-rules` / `wp-infra` / 数据面 |
+| 3 | Atlas 新增 `atlas.in.extfact.v1` 提取、独立扩展事实存储与合并查询、OpenAPI/前端展示及来源时间 | `wist-atlas` |
+| 4 | 端到端验收：部分调查不影响其他主机进程；不改变 `stale_at`；PID 复用按 identity 不误合并；discovery 下轮不覆盖扩展字段；多租户隔离 | 三仓 + 数据面 |
+
+兼容顺序：**Atlas ingest/存储先能接收与合并扩展事实 → wparse 再路由 → 最后 agentd 产出**；
+旧 agentd 不产出扩展事实时 Atlas 行为与现状一致。
