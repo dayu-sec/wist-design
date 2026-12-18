@@ -147,17 +147,48 @@ POST /api/v1/gateway/agents/{agent_id}/investigations
     "command_id": "cmd-1759…",   // 可选；缺省 = 网关自己生成（保持 admin 端点行为不变）
     "topic": "disk",
     "path": "/var/log",          // 可选，必须绝对路径、不含 ..
-    "top": 10, "min_size": 0, "depth": 16, "max_seconds": 120
+    "top": 10, "min_size": 0, "depth": 16, "max_seconds": 120,
+    "on_busy": "queue"           // 可选：reject（缺省）| queue
   }
   ```
 
-- 响应：`202 { "agent_id", "command_id", "topic", "requested_by" }`
+- 响应：`202 { "agent_id", "command_id", "topic", "requested_by", "quota" }`
+  （幂等重放回 `200`，同形，不再新增行也不减配额）
 - `requested_by`：gateway-plane 调用传 `center:<actor>`；admin 端点仍是 `admin:<token 指纹>`
 - 错误码沿用现有词表：`investigation_unknown_topic` / `investigation_bad_params` /
   `investigation_not_granted` / `investigation_not_supported` / `investigation_quota_exceeded`，
   新增 `investigation_command_conflict`、`investigation_in_flight`
 - 实现：把 admin 端点里「闸门 + 入队」那段抽成 `launch(state, agent_id, request, actor, source)`，
   两个端点共用；admin 端点行为**不变**（它仍自己铸号、仍取代）
+
+**在飞时排队（可选）**：gateway-plane 调用带 `"on_busy": "queue"` 时，若已有未回执调查，
+新命令排进每台 agent 的 FIFO 等待队列（缺省 `on_busy = "reject"`，行为与原有 409 一致）。
+
+- 每条保留自己的 `command_id`，**不取代**在飞那条；等待队列深度固定 3 条（不含在飞那条），
+  队列满回 `409 investigation_in_flight`
+- 投递串行：agentd 同一时刻只会拿到最早一条 `investigate`，其余留在库里，等前一条终态
+  回执后的下一次状态上报再下发
+- 排队中的命令照常计入待执行 TTL（`PENDING_COMMAND_TTL_MS`）；过窗回收后 `outcome=expired`
+  在命令队列与最近调查任务里可见
+
+**配额字段**：`202`（及幂等 `200`）、`409 investigation_in_flight`、`429 investigation_quota_exceeded`
+统一带同一组顶层字段：
+
+```jsonc
+"quota": {
+  "limit": 12,                 // [investigations] max_per_agent_per_hour；0 = 不限
+  "remaining": 11,             // 剩余可受理次数；limit = 0 时为 null
+  "reset_at": "2026-12-16T…"    // 最早一条滑出 1 小时窗口的时刻；窗口内无记录为 null
+}
+```
+
+- **计数口径**：只有**被受理并实际入队**的调用才计入配额（`202` / `200` 都有行；幂等重放不新增行）。
+  被 G1（策略 / 授权）、G2（能力）、G4（在飞 / 队列满）以及 G3（429）拒绝的调用都不入队、不消耗配额；
+  admin 端点被「同 kind 取代」的旧行曾经被受理过，仍然计入
+- `409 investigation_in_flight` 额外带：
+  - `retry_after_seconds`：按在飞命令的 `claimed_at`（未认领则 `requested_at_ms`）+ 该题目预算
+    （`params.max_seconds`，缺省 120s）估算的剩余秒数（至少 1）
+  - `in_flight: { command_id, topic, requested_at, claimed_at }`：被拦住的那条在飞命令
 
 **G4（本轮新增）**：同一 agent 同一 kind 已有未确认命令时，带 `command_id` 的调用回
 `409 investigation_in_flight`。理由见 §3.3 —— 没有取代，就必须有一个显式的并发闸。
@@ -185,8 +216,24 @@ agentd **已经在报状态了**：接单那一刻回一条阶段 ack
     "outcome": "succeeded | failed",       // 未回执时缺省
     "detail": "disk: 1 项警告；报告已回传（IVSREP, seq=42）…"
   }
-]
+],
+"investigation_runtime": {     // 中心事前就知道在飞 / 容量 / 配额；旧网关不报 = null
+  "in_flight": {              // 队列头（已认领则在执行，未认领则等待 agentd）；无未终态调查 = null
+    "command_id": "cmd-…", "topic": "disk",
+    "requested_at": "…", "claimed_at": "…", "acked_at": null,
+    "outcome": null, "detail": null
+  },
+  "queue_depth": 3,           // 等待队列容量（不含在飞那条，网关固定 3）
+  "queued": 1,                // 当前等待条数（不含在飞那条）
+  "quota": { "limit": 12, "remaining": 11, "reset_at": "…" }
+}
 ```
+
+中心把 `investigation_runtime` 随 `agent_status` 落库（`investigation_runtime` JSONB；旧报文
+`NULL` 不擦旧值），并在以下读口透出：
+- 管理面 `GET …/agents/{agent_id}/investigations` 的 `runtime`
+- 开放面 `GET /api/v1/open/agents`、`GET /api/v1/open/investigation-grants` 的 `investigation_runtime`
+- 开放面 `GET /api/v1/open/investigations/{command_id}` 的 `runtime`
 
 为什么不是“要的时候再查”：状态是 **agentd 3s 一次心跳推上来的**，不是网关算出来的。
 为它另开一条命令就得再进一次队列（lease → 执行 → 回执），而数据本来就在手边；
@@ -254,7 +301,8 @@ pub struct AgentInvestigationTask {
 
   ```jsonc
   { "agent_id": "…", "topic": "disk", "top": null,
-    "min_size": null, "depth": null, "max_seconds": null }
+    "min_size": null, "depth": null, "max_seconds": null,
+    "on_busy": null }          // 可选：null / reject | queue；原样进 wire body（gwlinkd 只搬运）
   ```
 
   **`path` 恒为 `null`（已定）**：不允许中心指定扫描根——目录名本身就是情报。
@@ -277,7 +325,11 @@ pub struct AgentInvestigationTask {
   `agent_id` 只出现在 payload 里 —— 与 §3.1 的多目标口径一致
 - 回执：复用 `report_command_result`；`targets[].result_status/result_error` 原样透出。
   状态接口的 `last_dispatch` 就带这两项 —— **网关拒绝时不会有任务上报**，没有它页面只会显示
-  「点了没反应」。
+  「点了没反应」。网关原文仍在 `target_commands.result_body`：中心从里面提取
+  `retry_after_seconds` / `in_flight` / `quota`（成功回执带 `quota`，409/429 带对应字段），
+  在管理面 `last_dispatch` 与开放面 `GET /open/investigations/{command_id}` 的 `target` 里原样透出。
+  开放面 `POST /open/investigations` 是异步受理（先入中心队列，gwlinkd 才去调网关），因此网关的
+  202 回执 / 409 字段在状态查询里读，不在首次 POST 响应里。
 - 任务状态：来自随 `AgentRuntimeStatus` 上来的 `investigations`（落 `agent_status`，
   JSONB，同 `data_manifest` 的 `COALESCE` 写法：旧报文的空表不擦旧值）
 - 证据读口配置（中心自己的 `[evidence]`）：`endpoint`、`read_token`（写 `${SEC_EVIDENCE_READ_TOKEN}`）、
@@ -307,9 +359,9 @@ agentd（**已经在上报了**）、数据面、知识库、网关本地页面�
 | --- | --- | --- |
 | 403 `investigation_not_granted` | 这台机器没开这个调查面 | 「先去网关侧给这台机器授予 `<topic>` 面」+ 面名 |
 | 409 `investigation_not_supported` | 这台机器不认识该题 | 列出它自报的能力清单 |
-| 409 `investigation_in_flight` | 同 agent 上一次还没回执 | 「上一次还在跑，稍后再试」 |
+| 409 `investigation_in_flight` | 同 agent 上一次还没回执（或排队已满） | 「上一次还在跑，稍后再试」+ `retry_after_seconds` / 在飞 `command_id` / `quota` |
 | 409 `investigation_command_conflict` | 同 id 参数不一致 | 内部错误（正常不会出现），提示重试 |
-| 429 `investigation_quota_exceeded` | 每小时配额用尽 | 下一次可用时间 |
+| 429 `investigation_quota_exceeded` | 每小时配额用尽 | 「稍后再试」+ `quota.reset_at` / `quota.remaining` |
 | 404 / 502 | 网关没有该端点 / 环回不通 | 指向「网关 ≥ 0.43 / gwlinkd ≥ 0.22」 |
 
 ## 7. 可见性：三段分开说

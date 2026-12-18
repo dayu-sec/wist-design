@@ -14,16 +14,16 @@ variant InvestigationSurface {
     tags "control", "agentd", "investigation"
   }
 
-  // 已实现（两平台）：Disk 磁盘（哪几个目录/文件占盘、inode、扫描完成度）；
+  // Linux + macOS：Disk 磁盘（哪几个目录/文件占盘、inode、扫描完成度）；
   // Load 负载（谁在吃 CPU/内存/IO，按服务聚合）。
   Disk Load
 
-  // 安全向（先只做 Linux）：Accounts 账号与授权（谁能登录、谁能提权）；
+  // Linux + Windows（macOS 未实现）：Accounts 账号与授权（谁能登录、谁能提权）；
   // Persistence 持久化（重启后什么会自己起来）；Exposure 暴露面（谁在听、绑在哪）；
   // Logins 登录历史（成功/失败登录、最后登录与当前会话，wtmp/btmp/lastlog/utmp）。
   Accounts Persistence Exposure Logins
 
-  // 两平台：TelemetryHealth 遥测健康（我们瞎了多久：源还在产出吗、积压送得出去吗）。
+  // Linux + macOS：TelemetryHealth 遥测健康（我们瞎了多久：源还在产出吗、积压送得出去吗）。
   // 协议值是 `telemetry-health`（带连字符）——它是面 id，不是节前缀；节前缀是 `telemetry.`。
   TelemetryHealth
 }
@@ -49,14 +49,15 @@ variant InvestigationSection {
   LoadSummary LoadCpu LoadTopServices LoadTopProcesses LoadMemory LoadIo LoadAgentProcesses LoadSample
 
   // accounts：uid 分布 | 口令状态（只分类 none/locked/set，不回传哈希）| sudo 授权 |
-  // 授权密钥（只给类型/条数）| sshd 生效策略。
-  AccountsUids AccountsPasswords AccountsSudoers AccountsKeys AccountsSsh
+  // 授权密钥（只给类型/条数）| sshd 生效策略 | 本地账号（Windows）| 管理员组（Windows）。
+  AccountsUids AccountsPasswords AccountsSudoers AccountsKeys AccountsSsh AccountsAdmins AccountsLocal
 
-  // persistence：开机自启单元 | 定时任务 | 加载/登录钩子 | 近 7 天新增。
-  PersistenceUnits PersistenceScheduled PersistenceHooks PersistenceRecent
+  // persistence：开机自启单元 | 定时任务 | Windows 计划任务 | 加载/登录钩子 | 近 7 天新增 |
+  // shell 启动文件 | Windows 自启动点 | 可疑项。
+  PersistenceUnits PersistenceScheduled PersistenceScheduledTasks PersistenceHooks PersistenceRecent PersistenceShellRc PersistenceAutostart PersistenceSuspicious
 
-  // exposure：监听端口与绑定范围（只出证据，不做安全判定）。
-  ExposureListeners
+  // exposure：监听端口与绑定范围 | Windows 防火墙画像（只出证据，不做安全判定）。
+  ExposureListeners ExposureFirewall
 
   // logins：最近成功登录 | 失败登录按来源聚合 | 每个可登录账号的最后登录 |
   // 当前会话（来源/空闲/pid）| 记录完整性（wtmp 为空或最早记录晚于开机）。
@@ -222,6 +223,9 @@ struct InvestigationReport {
   // = 面的 id（命令 `params.topic`）。
   surface_id: String
   report_schema: String
+  // 报告头携带的敏感度（由题面注册表给出，不由调用方指定）：
+  // 证据服务按 kind × sensitivity 推导保留期与可见范围，脱敏规则也按它归类。
+  sensitivity: InvestigationSensitivity
   observed_at: DateTime
   // 与采集流拼时间线用的锚点：重启前的事件不该和重启后的报告混在一起。
   // 读不到就省略（不编一个数）；`observed_at` 只给墙钟，时钟被改过就对不上。

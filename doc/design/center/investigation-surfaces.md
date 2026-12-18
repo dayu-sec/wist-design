@@ -4,6 +4,9 @@
 > （`wist-agentd/docs/design/agentd-investigation.md`）；模型 / 知识库 / 网关侧的"面"定义与授权
 > 尚未实现，本文是它们的落点与取舍。
 >
+> **定义与术语**：本文描述调查面与授权/回传契约；"调查"的四名词拆分、六条正交轴与
+> 单一真源要求见 [`investigation-definition.md`](./investigation-definition.md)（冲突时以定义稿为准）。
+>
 > 关联：[`collection-families.md`](./collection-families.md)（采集面）、
 > [`agent-work-templates.md`](./agent-work-templates.md)（面就绪度 = 采集授权闸门）、
 > [`../telemetry/agent-uplink-authorization.md`](../telemetry/agent-uplink-authorization.md)（数据面闸门）、

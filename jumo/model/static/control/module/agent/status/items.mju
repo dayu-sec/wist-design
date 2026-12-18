@@ -53,6 +53,9 @@ struct AgentRuntimeStatus {
   // 清单答「有什么数据」，这里答「这条命令跑到哪了」，两者的生命周期与保留期都不一样。
   // 旧版生产者不报 = 空表（不是「没有在跑的调查」）。
   investigations: List<AgentInvestigationTask>
+  // 调查运行态：在飞命令 + 等待容量/当前排队数 + 配额快照（网关派生）。
+  // 旧版生产者不报 = null，不代表「没有在飞调查」。
+  investigation_runtime: AgentInvestigationRuntime?
 }
 
 // 数据清单里的一条采集来源。与 `wist_contracts::work::WorkSpecSource` 同源（kind + target），
@@ -159,6 +162,41 @@ struct AgentInvestigationTask {
   outcome: String?
   // 一行摘要（≤ 900 字）；正文在证据库，按 command_id 取。
   detail: String?
+}
+
+// 一个 Agent 的调查配额快照（与网关 202/409/429 响应的 quota 同口径）。
+struct AgentInvestigationQuota {
+  meta {
+    label zh "调查配额快照"
+    label en "Agent Investigation Quota"
+    summary zh "每小时调查配额的上限、剩余与最早释放时刻。"
+    tags "control", "investigation", "quota"
+  }
+
+  // 每小时上限；0 = 不限。
+  limit: Int
+  // 剩余可受理次数；limit = 0（不限）时为 null。
+  remaining: Int?
+  // 最早一条滑出 1 小时窗口的时刻；窗口内无记录时为 null。
+  reset_at: DateTime?
+}
+
+// 一个 Agent 的**调查运行态**：中心事前就知道在飞哪条、队列还剩多少、配额还剩几次。
+struct AgentInvestigationRuntime {
+  meta {
+    label zh "调查运行态"
+    label en "Agent Investigation Runtime"
+    summary zh "调查队列头（在飞/最先执行）、等待队列容量与当前排队数、配额快照。"
+    tags "control", "investigation", "runtime"
+  }
+
+  // 队列头（已认领则在执行，未认领则等待 agentd 取走）；null = 当前没有未终态调查。
+  in_flight: AgentInvestigationTask?
+  // 等待队列容量（不含在飞那条；网关固定 3）。
+  queue_depth: Int
+  // 当前等待条数（不含在飞那条）。
+  queued: Int
+  quota: AgentInvestigationQuota
 }
 
 struct AgentOverviewMetrics {

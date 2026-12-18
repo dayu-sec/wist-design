@@ -1,29 +1,30 @@
 #!/usr/bin/env bash
-# 调查面名单的一致性检查（模型 ↔ agentd ↔ 网关）。
+# 调查面名单的一致性检查（模型 ↔ contracts 注册表 ↔ agentd ↔ 网关）。
 #
-# 为什么需要它：调查面的"事实"目前分散在三处 ——
-#   * 模型：jumo/model/static/control/module/agent/investigation/items.mju 的 `variant InvestigationSurface`
-#   * agentd：src/investigate.rs 的 `pub const TOPICS`（实现了哪些题）
-#   * 网关 / web：各自的 `TOPICS` 常量（菜单与入队前校验）
-# 三份名单漂移的后果是静默的：页面上少一个题、或者下发后回 `unsupported`。
+# 为什么需要它：调查题面名单的唯一真源是 `wist-contracts/src/investigation.rs` 的
+# `INVESTIGATION_TOPICS`（P0/D6）；模型、agentd、网关、中心与 web 都必须与它一致。
+# 名单漂移的后果是静默的：页面上少一个题、或者下发后回 `unsupported`。
 #
 # 规则：
-#   * 模型 ↔ agentd：**必须相等**，不等即退出码 1（模型是定义，agentd 是事实）。
-#   * 模型 ↔ 网关：只报告（网关可以落后一个发布周期；它还要改页面）。
+#   * 模型 ↔ contracts 注册表：**必须相等**，不等即退出码 1（P0 后的单一真源）。
+#   * 模型 ↔ agentd：**必须相等**（agentd 从 contracts 注册表派生）。
+#   * 模型 ↔ 网关：**必须相等**（网关从 contracts 注册表派生）。
 #
 # 用法（各仓并排检出时）：
-#   scripts/check-investigation-surfaces.sh [agentd 路径] [gateway 路径] [web 路径]
-#   # 默认 ../wist/wist-agentd、../wist/wist-gateway、../wist/wist-gateway-web
+#   scripts/check-investigation-surfaces.sh [agentd 路径] [gateway 路径] [web 路径] [contracts 路径]
+#   # 默认 ../wist/wist-agentd、../wist/wist-gateway、../wist/wist-gateway-web、../wist/wist-contracts
 #   # （wist-design 与 wist/ 平级）
 #
-# 退出码：0 = 模型与 agentd 一致（网关/web 差异只打印）；1 = 模型与 agentd 不一致；2 = 环境不完整。
+# 退出码：0 = 模型与注册表一致（agentd/网关/web 差异只打印）；1 = 模型与注册表不一致；2 = 环境不完整。
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 AGENTD=${1:-"$ROOT/../wist/wist-agentd"}
 GATEWAY=${2:-"$ROOT/../wist/wist-gateway"}
 WEB=${3:-"$ROOT/../wist/wist-gateway-web"}
+CONTRACTS=${4:-"$ROOT/../wist/wist-contracts"}
 MODEL="$ROOT/jumo/model/static/control/module/agent/investigation/items.mju"
+REGISTRY="$CONTRACTS/src/investigation.rs"
 
 fail=0
 pass() { printf 'PASS  %s\n' "$*"; }
@@ -69,16 +70,21 @@ model_ids() {
     sort -u
 }
 
-# 从源码里取 `const TOPICS` 的取值。两种写法都要支持：
-#   agentd：&[TOPIC_DISK, TOPIC_LOAD, …]（先取常量名，再回查各自的字符串）；
-#   网关：  &["disk", "load"]（字面量）。
+# 从源码里取题面列表的取值。三种写法都要支持：
+#   agentd / 网关：直接引用 contracts 的 `INVESTIGATION_TOPIC_IDS`（返回注册表 id）；
+#   agentd 旧写法：&[TOPIC_DISK, TOPIC_LOAD, …]（先取常量名，再回查各自的字符串）；
+#   web 写法：`export const INVESTIGATION_TOPICS = [...]`（字面量）。
 code_ids() {
   local file=$1
   [ -f "$file" ] || return 1
+  if grep -q 'INVESTIGATION_TOPIC_IDS' "$file"; then
+    printf '%s\n' "$registry"
+    return 0
+  fi
   local block names
   # 结束条件写成“以 `]` 开头的行”：agentd / 网关是 `];`，web 是 `] as const;`。
   # 用 `/];/` 在 web 上匹配不到，会一路读到文件尾，把正文里的字符串也当成 id。
-  block=$(awk '/const TOPICS/{inside=1} inside{print} inside && /^\]/{exit}' "$file")
+  block=$(awk '/(const|export const) (TOPICS|INVESTIGATION_TOPICS)/{inside=1} inside{print} inside && /^\]/{exit}' "$file")
   names=$(printf '%s\n' "$block" | grep -oE 'TOPIC_[A-Z0-9_]+' | sort -u)
   if [ -z "$names" ]; then
     printf '%s\n' "$block" | grep -oE '"[a-z0-9_-]+"' | tr -d '"' | sort -u
@@ -96,55 +102,75 @@ if [ -z "$model" ]; then
   exit 1
 fi
 
-# ── 模型 ↔ agentd（必须一致）────────────────────────────────────────
+# ── 模型 ↔ contracts 注册表（必须一致：单一真源）────────────────────
+if [ ! -f "$REGISTRY" ]; then
+  printf 'ENV   注册表不存在: %s\n' "$REGISTRY"
+  exit 2
+fi
+registry=$(awk '/const INVESTIGATION_TOPICS_ARRAY/{inside=1} inside{print} inside && /^\];/{exit}' "$REGISTRY" |
+  sed -n 's/^[[:space:]]*id: "\([a-z0-9-]*\)",.*/\1/p' | sort -u)
+if [ -z "$registry" ]; then
+  bad "注册表里没解析出任何调查题面（INVESTIGATION_TOPICS 写法变了？）"
+else
+  if [ "$model" = "$registry" ]; then
+    pass "模型 ↔ contracts 注册表一致（$(printf '%s' "$model" | tr '\n' ' ')）"
+  else
+    bad "模型 ↔ contracts 注册表不一致"
+    diff <(printf '%s\n' "$model") <(printf '%s\n' "$registry") |
+      sed -E 's/^</  仅在模型:/; s/^>/  仅在注册表:/' | sed '/^[0-9-]/d'
+  fi
+fi
+
+# ── 模型 ↔ agentd（P1 已收敛：严格）────────────────────────────────
 agentd_file="$AGENTD/src/investigate.rs"
 if [ -f "$agentd_file" ]; then
   agentd=$(code_ids "$agentd_file")
   if [ "$model" = "$agentd" ]; then
-    pass "模型 ↔ agentd 一致（$(printf '%s' "$model" | tr '\n' ' ')）"
+    pass "模型 ↔ agentd 一致"
   else
     bad "模型 ↔ agentd 不一致"
     diff <(printf '%s\n' "$model") <(printf '%s\n' "$agentd") |
       sed -E 's/^</  仅在模型:/; s/^>/  仅在 agentd:/' | sed '/^[0-9-]/d'
+    note "迁出题面应走各自通道；旧题面只能作弃用 alias，不得回写进 TOPICS。"
   fi
 else
   printf 'SKIP 找不到 agentd（%s）\n' "$agentd_file"
 fi
 
-# ── 模型 ↔ 网关（只报告）────────────────────────────────────────────
+# ── 模型 ↔ 网关（P2 已收敛：严格）──────────────────────────────────
 gateway_file="$GATEWAY/src/api/investigations.rs"
 if [ -f "$gateway_file" ]; then
   gateway=$(code_ids "$gateway_file")
-  missing=$(comm -23 <(printf '%s\n' "$model") <(printf '%s\n' "$gateway"))
-  if [ -z "$missing" ]; then
+  if [ "$model" = "$gateway" ]; then
     pass "模型 ↔ 网关一致"
   else
-    printf 'WARN 网关还没跟上：%s\n' "$(printf '%s' "$missing" | tr '\n' ' ')"
-    note "加题时网关与 web 都要改常量（见 agentd 设计文档 §7），且先于知识库发布。"
+    bad "模型 ↔ 网关不一致"
+    diff <(printf '%s\n' "$model") <(printf '%s\n' "$gateway") |
+      sed -E 's/^</  仅在模型:/; s/^>/  仅在网关:/' | sed '/^[0-9-]/d'
+    note "加题时先改 contracts 注册表；网关 / agentd 已派生，web 名单随后随发布跟进。"
   fi
 else
   printf 'SKIP 找不到网关（%s）\n' "$gateway_file"
 fi
 
 # ── 模型 ↔ web（只报告：web 跟网关一起发布，可能落后一个周期）────────
-# 两处常量都要看：授权面板与调查页各有一份（页面不应该自己维护第三份名单）。
-web_files="$WEB/src/components/InvestigationGrantsPanel.tsx $WEB/src/components/SubsystemAgentInvestigationsPage.tsx"
-web_missing=""
-web_found=0
-for web_file in $web_files; do
-  [ -f "$web_file" ] || continue
-  web_found=1
-  web_ids=$(code_ids "$web_file")
-  missing_one=$(comm -23 <(printf '%s\n' "$model") <(printf '%s\n' "$web_ids"))
-  [ -n "$missing_one" ] && web_missing="$web_missing $missing_one"
-done
-if [ "$web_found" -eq 0 ]; then
-  printf 'SKIP 找不到 web（%s）\n' "$WEB"
-elif [ -z "$web_missing" ]; then
-  pass "模型 ↔ web 一致"
+# 前端唯一词表在 `src/lib/investigationTopics.ts`（授权页与调查页都从这里取）。
+web_file="$WEB/src/lib/investigationTopics.ts"
+if [ ! -f "$web_file" ]; then
+  printf 'SKIP 找不到 web（%s）\n' "$web_file"
+elif [ -z "$registry" ]; then
+  printf 'SKIP 缺少注册表，无法比对 web\n'
 else
-  printf 'WARN web 还没跟上：%s\n' "$(printf '%s' "$web_missing" | tr '\n' ' ')"
-  note "加题时两处 TOPICS 常量与题目名都要改（授权面板与调查页）。"
+  web_ids=$(code_ids "$web_file")
+  web_missing=$(comm -23 <(printf '%s\n' "$model") <(printf '%s\n' "$web_ids"))
+  web_extra=$(comm -13 <(printf '%s\n' "$model") <(printf '%s\n' "$web_ids"))
+  if [ -z "$web_missing" ] && [ -z "$web_extra" ]; then
+    pass "模型 ↔ web 一致"
+  else
+    [ -n "$web_missing" ] && printf 'WARN web 缺少题面：%s\n' "$(printf '%s' "$web_missing" | tr '\n' ' ')"
+    [ -n "$web_extra" ] && printf 'WARN web 多出旧题面：%s\n' "$(printf '%s' "$web_extra" | tr '\n' ' ')"
+    note "P5 菜单拆分前 web 仍会保留旧题面；加题时先改 contracts 注册表，web 名单随后跟进。"
+  fi
 fi
 
 exit "$fail"
