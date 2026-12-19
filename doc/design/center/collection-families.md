@@ -62,7 +62,7 @@
 | `NetworkFirewall` | 网络 / 防火墙 / WiFi | 两平台 | mac: `wifi.log` + 统一日志 `com.apple.alf`；linux: `nft-ruleset`、`iptables-save` |
 | `RebootPower` | 关机重启 | 两平台 | mac: `shutdown_monitor.log`；linux: `journalctl-shutdown`、`last-reboot` |
 | `MiscSystem` | 系统杂项 | 两平台 | mac: `fsck_apfs*`、`cups/*`、`apache2/*`；linux: `cron`、`alternatives.log` |
-| `ApplicationLog` | 业务/自建应用的文本日志（按主机指定的**目录 + 可选后缀**） | 两平台 | **无知识库单元**：目录由管理 API 按主机配置，网关物化成 `application-log-<source_id>` 单元 |
+| `ApplicationLog` | 业务/自建应用的文本日志 | 三平台 | Windows：curated 单元 `windows-evtlog-application`（EvtApi）；Linux/macOS（及可选 Windows）：`host_config` 单元，管理 API 按主机配置目录/后缀，物化为 `application-log-<source_id>`；同平台两类并存时合并选中（D8） |
 | `HostMetrics` | 主机指标（负载 / 内存 / 磁盘容量 / 开机时长） | 两平台 | `MetricInterval 15s` |
 | `PrivacyTcc` | 隐私授权与 Keychain | macOS | `sqlite-snapshot(TCC.db)` |
 | `GatekeeperQuarantine` | 隔离来源（Gatekeeper） | macOS | 统一日志 `syspolicyd` |
@@ -81,6 +81,18 @@
 | `ProcessMetrics` | **关键进程**的运行指标（rss / cpu / state，每个服务一个代表进程） | Linux | `KeyProcessMetrics`（展策签名选目标，agentd 按本机事实判定） |
 | `ContainerMetrics` | **每个容器**的运行指标（内存 / CPU / 状态） | Linux | `ContainerMetrics auto`（容器由本机发现；Linux 走宿主 `/proc` + cgroup，macOS 待接 Docker API 载体） |
 
+> **D7 目标态（2026-12-19 已采纳，未实施）**：`NetworkFlow` 只保留 `HostFlow` / `InterfaceFlow` 两个常驻流单元；
+> 持续内网关注拆为独立面 `InternalFlow`（`ContentKind=FlowRecords`、`ExecutionShape=rule_watch`，
+> 独立 Feature 包、按主机显式授权），与限时观测通道 `command_kind=watch_flow` 共用
+> `watch_flow_rule` / BPF 会话表 / `internal.rs` / `wist.internal_flow/v1` / `FLOW:` / 流存储；
+> 两者授权、生命周期、状态投影与规则预算分开。旧 `linux-watch-flow` 单元按旧 `catalog_version` 兼容。
+> **实现已落（2026-12-19）**：新单元 `linux-internal-flow` 属 `InternalFlow` 面（独立 Feature 包
+> `linux-internal-flow`）；agentd 预算常驻 12 / 限时预留 4（总 16）。
+>
+> **D8 目标态（2026-12-19 已采纳，未实施）**：`CollectionUnit` 增加 `origin ∈ {curated, host_config}`；
+> 删除按面名的 `is_host_configured_family` 特判；`ApplicationLog` 的 Windows curated 单元与主机
+> `host_config` 单元走同一预检/授权/展开管线，同平台并存时合并选中；配置仍 ≠ 授权。
+>
 ### 3.1 为什么指标面按领域切，不按产品切
 
 判据只有一条（就是 §1 那句）：**面描述「要看见什么」，不是「从哪拿」。**

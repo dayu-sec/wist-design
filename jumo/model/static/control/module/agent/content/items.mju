@@ -24,14 +24,33 @@ variant CollectionSourceKind {
   meta {
     label zh "采集来源类型"
     label en "Collection Source Kind"
-    summary zh "FileGlob（本地文件路径）| Exporter（需周期导出器）| UnifiedLogPredicate（统一日志 predicate）| MetricInterval（指标间隔）。"
+    summary zh "采集来源 kind 闭集（13 个，与 wist-contracts 的 CollectionSourceKind 一致）：文件路径 / 导出器 / 统一日志 predicate / 指标间隔 / 外部系统自探指标 / 关键进程指标 / 容器指标 / 主机与网卡流记录 / 内网关注规则。"
     tags "control", "collection", "source"
   }
 
+  // 可直接 tail 的文件 / 目录 / 通配（绝对路径）。
   FileGlob
+  // 需周期导出器的具名导出器（journalctl / smartctl / 事件日志等）。
   Exporter
+  // 统一日志 predicate（macOS）。
   UnifiedLogPredicate
+  // 本地指标采样间隔（如 15s）。
   MetricInterval
+  // 外部系统的自探指标（target 只认 auto：端点由 agentd 本机自探）。
+  KafkaCluster
+  MysqlInstance
+  PostgresInstance
+  DorisCluster
+  // 关键进程指标：target 是匹配签名列表（unit:/exe:/port:/cmdline:）。
+  KeyProcessMetrics
+  // 容器运行指标：target 只认 auto（容器来自本机发现）。
+  ContainerMetrics
+  // 主机流记录：对外网卡的 TCP/UDP/ICMP 五元组窗口聚合（target 只认 auto）。
+  HostFlow
+  // 网卡全流量：指定 netdev 的五元组窗口聚合（target 为 iface:<name> 或 platform 声明）。
+  InterfaceFlow
+  // 内网关注流量：按规则（CIDR/端口）采内网会话（target 为 rule:<id>|...）。
+  WatchFlow
 }
 
 struct CollectionSource {
@@ -50,9 +69,42 @@ struct CollectionSource {
   // （见 wist-agentd/docs/design/log-file-input-spec.md §2 的能力边界）。
   // 所以带通配的单元不能标 active —— 网关装载时会拦（见 `is_executable_source`）。
   target: String
-  // 怎么读这个来源（只对可 tail 的 FileGlob 有意义）：none（一行一条）| indented（行首缩进是上一条的续行）。
+  // 怎么读这个来源（只对可 tail 的 FileGlob 有意义）：none（一行一条）| indented（行首缩进是上一条的续行）|
+  // mysql_slow（# Time: 起块）| postgres_csv（引号外的换行才切记录）| container_cri（按应用头切记录）。
   // 放在**来源**上而不是单元上：一个单元可有多来源、格式可能不同；agentd 的归并也按文件（source_path）做。
   multiline: String
+}
+
+// 采集面元数据（知识库 `[[families]]` 一行的形状；**值**在 `wist-knowledge/catalog.toml`）。
+// 面自身只声明**类别级**轴：内容形态、作用域、两维敏感度、平台与展示文案。
+struct CollectionFamilyMeta {
+  meta {
+    label zh "采集面元数据"
+    label en "Collection Family Meta"
+    summary zh "采集面在注册表中的类别级声明：内容形态、作用域、两维敏感度、平台与展示文案。"
+    tags "control", "collection", "catalog"
+  }
+
+  // 协议值：大小写敏感，只增不改名（与 variant CollectionFamily 一致）。
+  id: String
+  // 平台闭集：macos | linux | windows；空 = 全平台。
+  platforms: List<String>
+  // 内容形态闭集：Logs | Metrics | FlowRecords（轴 A；单元继承，不双写）。
+  content_kind: String
+  // 作用域闭集：host | container | service_instance（轴 E，D4）。
+  scope: String
+  // 影响主体闭集：shared | organization | individual（轴 F，D9；限制递增）。
+  impact_scope: String
+  // 可利用性闭集：unusable | high_cost | low_cost（轴 F，D9；危害递增）。
+  exploitability: String
+  // 语义版本：语义澄清时递增，不改变历史所指。
+  semantics_version: Int
+  // 支持的单元来源闭集（D8）：curated | host_config；缺省 = curated。
+  origins: List<String>
+  name_zh: String
+  name_en: String
+  summary_zh: String
+  summary_en: String
 }
 
 struct CollectionUnit {
@@ -94,6 +146,9 @@ struct CollectionUnit {
   // **不是**解析就绪度：能不能归类、抽字段看 `rule_ref`（可采 ≠ 可解析），本字段**不看**它。
   // 与「策展成熟度」也分开：包/模板的 status 是人定的成熟度，**不**由本字段决定。
   status: String
+  // 单元来源闭集：curated（知识库策展）| host_config（按主机配置物化，如自定义应用日志，D8）。
+  // 旧单元缺字段时按 curated 兼容。
+  origin: String
 }
 
 struct CollectionCatalog {
@@ -108,6 +163,8 @@ struct CollectionCatalog {
   origin: CatalogOrigin
   // origin = Center 时，本版目录由哪次全局策略派发带来；origin = Gateway 时为空。
   policy_version: String?
+  // 采集面词表（`[[families]]`）：面 ID 与类别级元数据（值在知识库）。
+  families: List<CollectionFamilyMeta>
   units: List<CollectionUnit>
   // 从中心同步的时间；本地策展版本为空。
   synced_at: DateTime?
@@ -272,14 +329,33 @@ struct SelectionExclusion {
   meta {
     label zh "排除项"
     label en "Selection Exclusion"
-    summary zh "某个单元没进 spec 的原因（条件不满足/平台不符/权限不足/人工剔除）。"
+    summary zh "某个单元没进 spec 的原因（条件不满足/事实未采集/未就绪/版本不足/不可读/来源未解析）。"
     tags "control", "collection", "audit"
   }
 
   unit_id: String
-  // match_unsatisfied | fact_not_collected | platform_mismatch | privilege_missing | collect_not_ready | excluded_by_human
+  // 与 Reporting 的 collection_reason_kind canonical 闭集同源（D10）：
+  // match_unsatisfied | fact_not_collected | collect_not_ready | agent_too_old | unreadable | source_not_resolved
+  // （旧的无生产者值 platform_mismatch / privilege_missing / excluded_by_human 已弃用，不再产生）
   reason_code: String
   // match_unsatisfied / fact_not_collected 时指出是哪条条件（如 installed:redis-server）
+  condition: String?
+}
+
+// 容器选择器展开后没被选中的目标及原因（D4 审计）。
+struct SelectionTargetExclusion {
+  meta {
+    label zh "目标排除项"
+    label en "Selection Target Exclusion"
+    summary zh "容器选择器展开后没被选中的容器标识及原因（仅审计，不存执行参数）。"
+    tags "control", "collection", "audit"
+  }
+
+  // 容器标识（容器名）
+  target: String
+  // 与 collection_reason_kind canonical 闭集同源
+  reason_code: String
+  // 指出卡在哪一维（如 filters:name_not_in）
   condition: String?
 }
 
@@ -303,6 +379,10 @@ struct SelectionBasis {
   facts_used: List<SelectionFact>
   selected_units: List<String>
   excluded_units: List<SelectionExclusion>
+  // 容器选择器展开结果（D4）：选中的容器标识（容器名）
+  selected_targets: List<String>
+  // 容器选择器展开结果（D4）：排除的容器标识与原因
+  excluded_targets: List<SelectionTargetExclusion>
   // 裁剪后单元的权限并集（none/root/fda）—— 在网关展开时**派生**，不写进模板：
   // 权限面跟着「这台机器实际选中的单元」走，而不是被模板里某个高特权单元把整机拉高。
   required_privileges: List<String>

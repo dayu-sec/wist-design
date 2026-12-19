@@ -73,15 +73,46 @@ struct AgentLocalStandingWork {
 
 // 一个采集面的采集结果（agentd 本机观测，随工作视图上报）。
 //
-// ok = 本 tick **没有观测到采集失败**（安静的日志文件是正常态，不代表有新数据）；
-// degraded = 还有内容在采，但部分失败；failed = 没有可采内容或全部失败；
-// unknown = 已授权但还没有可判定的观测；paused = 不是失败（工作暂停 / 输出关闸）。
+// 唯一运行时模型（D10）是**多字段、正变的**：`prerequisites`（前置条件）+ `result`（执行结果）+
+// `reasons`（原因，不参与判定）+ `targets`（指标逐目标结果）。
+// 旧 `status` / `detail` 仅作滚动升级兼容派生（至少保留一个发布周期后删除），
+// 不再以单一状态折叠：unknown ≠ ok、no_targets ≠ failure。
 struct AgentLocalCollection {
-  // ok | degraded | failed | unknown | paused
-  status: String
+  // 前置条件闭集：ready | blocked（缺失项见 reasons）。
+  prerequisites: String
+  // 执行结果闭集：success | partial | failure | cancelled | pending。
+  result: String
+  // 原因（有序，页面按顺序展示）；不参与结果判定。
+  reasons: List<CollectionReason>
   // 本机时钟：得出这个结论的那一轮采集。
   observed_at: String
-  // 人看的说明：失败原因原样带上；ok 时为空。
+  // 兼容字段（滚动升级期）：旧 agentd 只报 status / detail；新消费方以 result 为准。
+  status: String
+  // 兼容字段：旧版人看说明；新模型用 reasons。
+  detail: String
+  // 指标类采集的逐目标结果；日志类为空。
+  targets: List<AgentLocalCollectionTarget>
+}
+
+// 单个采集目标的采集结果（指标类采集才有）。
+struct AgentLocalCollectionTarget {
+  // 采集器眼里的目标身份：postgres:127.0.0.1:55432 / postgres:container-<id>。
+  target_ref: String
+  // 资源引用（与目标视图一致）；旧采集器可能为空。
+  resource_ref: String
+  // succeeded | failed | pending（采集器原样给的）。
+  status: String
+  // 失败原因；只有失败时通常才有。
+  last_error: String?
+}
+
+// 一条采集原因：不参与状态判定，只回答“为什么”。
+struct CollectionReason {
+  // 见 wist-contracts 的 collection_reason_kind 闭集。
+  kind: String
+  // 具体对象：工具名 / 输入 id / 指标域。
+  subject: String
+  // 人看的说明。
   detail: String
 }
 

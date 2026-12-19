@@ -66,13 +66,20 @@ struct StandingWork {
   // 本工作按**哪一版目录**展开（物化溯源 + 版本锁）：目录换版**不追改**已授权工作，
   // 要让这台机器跟到新版，走新提案 + 审定（与 template_version 同一条不变式）。
   catalog_version: Int
-  // 生效依据：指向已批准的提案（人工直填 spec 时为空）。采集范围变更必须留审。
+  // 生效依据：指向已批准的提案。**已弃用（D6，2026-12-19）**：`WorkProposal` 本期不接线，
+  // 可空字段保留一版恒空后删除。采集范围变更留审由 `grant_origin` + `SelectionBasis` 表达。
   proposal_id: String?
   // 期望版本：网关每次改动 +1；Agent 上报实际版本，与它比对即得漂移。
   plan_version: Int
   effective_from: DateTime
   // active | paused | superseded | revoked
   status: String
+  // 授权来源闭集（D6）：admin | template | key_service | auto_baseline。
+  // 暂停/恢复/撤回不改写原始来源；优先级：人工 > key_service > auto_baseline。
+  // 旧数据缺字段时按 updated_by 兼容推断。
+  grant_origin: String
+  // 内容规格来源：grant_origin 之外，配置刷新记 host_config（配置 ≠ 授权）。
+  spec_origin: String
   updated_by: String
   updated_at: DateTime
 }
@@ -114,11 +121,13 @@ struct OneShotWork {
   issued_at: DateTime
 }
 
+// 投递信封：只表达「这份快照里有哪些工作」，**不是采集名词/采集面**。
+// 采集统计/状态只计 `standing` 里的 `StandingWork`；`one_shot` 是动作，分开投影（D12）。
 struct WorkGrant {
   meta {
     label zh "工作授权快照"
     label en "Work Grant"
-    summary zh "网关授权给某 Agent 的工作集合：常驻工作的当前生效版本，加上未了结的一次性工作。幂等，可重复拉取。"
+    summary zh "网关授权给某 Agent 的工作集合（投递信封）：常驻工作的当前生效版本，加上未了结的一次性工作。幂等，可重复拉取。"
     tags "agentd", "work", "grant"
   }
 
@@ -268,14 +277,16 @@ event WorkResumed {
 // 本文件只保留“工作”本身与内容变更提案。
 
 // 采集内容变更提案：审定后才生效。
+// **DEPRECATED（D6，2026-12-19）**：本期不接线（无 API/存储/页面/生产者，`proposal_id` 恒空），
+// 授权溯源由 `StandingWork.grant_origin` + `SelectionBasis` 承担；模型暂留一版后删除。
 //
 // 现在提出方也是人（人工直填 spec）；将来由反馈统计产出“建议”，
 // 但**路径不变**：一律得人工审定后才成为 spec（采集范围就是合规边界）。
 struct WorkProposal {
   meta {
-    label zh "工作提案"
-    label en "Work Proposal"
-    summary zh "采集内容的变更提案：经人工审定（approved）后才能凭 proposal_id 授权生效。"
+    label zh "工作提案（已弃用）"
+    label en "Work Proposal (deprecated)"
+    summary zh "【已弃用】采集内容的变更提案：经人工审定（approved）后才能凭 proposal_id 授权生效；本期不接线，溯源改由 grant_origin + SelectionBasis。"
     tags "control", "work", "proposal"
   }
 

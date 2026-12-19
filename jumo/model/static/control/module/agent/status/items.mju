@@ -88,10 +88,53 @@ struct AgentCollectionEntry {
   status: String
   plan_version: Int
   acknowledged_version: Int?
-  // agentd 的实测采集结论：ok / degraded / failed / unknown / paused；null = 本机还没报过。
+  // 兼容字段：旧 agentd 的单一状态（ok / degraded / failed / unknown / paused）；
+  // null = 本机还没报过。新消费方以 collection_result 为准（D10）。
   collection_status: String?
+  // 兼容字段：旧版人话说明；新模型用 collection_reasons。
   collection_detail: String?
+  // 前置条件：ready | blocked；null = 旧 agentd 没报。
+  collection_prerequisites: String?
+  // 执行结果：success | partial | failure | cancelled | pending；null = 旧 agentd。
+  collection_result: String?
+  // 原因列表（结构化）；null = 旧 agentd 没报。
+  collection_reasons: List<AgentCollectionReason>?
+  // 逐目标结果（指标类采集才有）；null = 旧 agentd / 本机未报。
+  collection_targets: List<AgentCollectionTarget>?
   inputs: List<AgentDataSource>
+}
+
+// 数据清单里的一个采集目标结果（与 Reporting.Protocol.AgentLocalCollectionTarget 同形）。
+struct AgentCollectionTarget {
+  meta {
+    label zh "采集目标结果"
+    label en "Collection Target Result"
+    summary zh "一个采集目标的逐目标结果：目标身份、状态与失败原因。"
+    tags "control", "agentd", "data-manifest", "collection"
+  }
+
+  target_ref: String
+  resource_ref: String
+  // succeeded | failed | pending
+  status: String
+  last_error: String?
+}
+
+// 数据清单里的一条采集原因（与 Reporting.Protocol.CollectionReason 同形）。
+struct AgentCollectionReason {
+  meta {
+    label zh "采集原因"
+    label en "Collection Reason"
+    summary zh "一条采集原因：为什么不是成功（不参与状态判定）。"
+    tags "control", "agentd", "data-manifest", "collection"
+  }
+
+  // 见 wist-contracts 的 collection_reason_kind 闭集。
+  kind: String
+  // 具体对象：工具名 / 输入 id / 指标域。
+  subject: String
+  // 人看的说明。
+  detail: String
 }
 
 // 数据清单里的一份调查数据（一条已落盘报告的摘要，正文不在这里）。

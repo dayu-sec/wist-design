@@ -55,13 +55,158 @@
 
 ## 4. 核心概念
 
+> **命名约定（D1 已采纳，2026-12-19）**：采集链路的概念统一收敛为四个正交名词，
+> 详见跨仓分析稿 [`doc/collection/README.md`](../../../../doc/collection/README.md) §2：
+>
+> - **采集授权** `CollectionGrant`（存量类型 `StandingWork`）：一台机器 × 一个采集面的持续期望状态；
+>   `WorkGrant` 只是投递快照信封（同时含一次性动作），不是采集名词；
+> - **采集面** `CollectionFamily`：要持续看见哪一类内容，闭集、只增不改名、平台无关；
+> - **采集单元 + 来源** `CollectionUnit` / `CollectionSource`：面下一条可执行内容 = 来源 + 读法 + 规则引用 + 前提；
+>   `CollectionSourceKind` 是执行词汇，不是面；
+> - **采集产物** `CollectionProduct`：日志记录 / 指标序列 / 流记录，应携带 `family` / `unit` / `record_schema`，并按 `impact_scope` × `exploitability` 分类。
+>
+> 名录/组合（`CollectionCatalog` / `ContentPack` / `WorkTemplate` / `MachineClass`）、能力与来源词汇
+> （`CapabilityReport` / `CollectionSourceKind`）、闸门与生命周期投影（`FamilyReadiness` /
+> `CollectionPreflightView` / `AgentLocalCollection` / `AgentCollectionEntry`）、审计与提案
+> （`SelectionBasis` / `WorkProposal`）、主机配置（`CustomLogSource`）、关键服务（`KeyService`）
+> 以及发现/调查/云采集/一次性动作都不属于这四个名词；命名纪律见分析稿 §2.5 / §4.3。
+>
+> **正交轴（D2 已采纳，2026-12-19）**：面/单元统一用七条轴描述，单一归属、值域闭集
+> （详见分析稿 §3）：
+>
+> | 轴 | 回答问题 | 归属层 |
+> |---|---|---|
+> | A 内容形态 `ContentKind` | 看见的是日志 / 指标 / 流记录哪一种 | 面（单元继承且必须一致） |
+> | B 执行形态·调度·预算 `ExecutionShape` + `Schedule` + `Budget` | 怎么持续执行、上限多少 | 单元来源 |
+> | C 来源与寻址 `SourceKind` + `TargetMode` | 从哪拿、谁决定目标 | 单元来源（`TargetMode` 是 `SourceKind` 的契约属性，不在目录手写） |
+> | D 平台·特权·选择条件 `platforms` + `privilege` + `match` + 运行时能力 | 在哪台机器、需要什么前提、何时适用 | 面/单元声明，运行时事实决定答案 |
+> | E 作用域与授权单位 `Scope` | 按主机 / 容器 / 服务实例的哪个单位授权 | 面（必要时单元覆盖） |
+> | F 敏感度与保留 `ImpactScope` × `Exploitability` + 策略档 | 影响谁、被利用多难、留多久、谁能读 | 面/单元声明两维（混合取严），产物携带或可推导；策略档派生 |
+> | G 参数与预算契约 `Params` + `Budget` | 参数如何按类型约束、预算如何执行 | 契约/注册表，三处入口共用校验 |
+>
+> 派生字段不双写：`capability` 由 `content_kind` 派生；`FamilyReadiness` / 预检结论 /
+> `SelectionBasis.required_privileges` 是派生投影，不是新轴。
+>
+> **流内容形态（D3 已采纳，2026-12-19）**：新增 `ContentKind=FlowRecords` 与加性能力
+> `collect_flows`；`HostFlow` / `InterfaceFlow` / `WatchFlow` 三个来源 kind 都映射到
+> `FlowRecords`（`WatchFlow` 的记录形态同属流记录，执行通道归属另由 D7 决策）。
+> 流单元不参与日志解析/多行语义；`rule_ref` 对非日志保留为数据面路由引用
+> （流单元保留 `rule_ref=agent_uplink`，不拆分）；旧流单元的 `capability=collect_logs`
+> 保留兼容到迁移收口。来源 kind → 内容形态是契约里的闭集映射，不再用
+> `metric_domain()` 是否为空来推断日志/流。
+>
+> **作用域（D4 已采纳，2026-12-19）**：`CollectionFamily` 增加 `scope` 闭集
+> `host` / `container` / `service_instance`，决定授权单位/授权来源/页面分区/关键服务映射/
+> 选中依据主体；`CollectionGrant`（`StandingWork`）粒度仍是 `agent × family`，不拆成实例级工作。
+> 服务类型 → 面以 `wist-software-kb` profile 的 `log_faces` / `metric_faces` 为目标态
+> （需先校准占位值）；删除前端 `SERVICE_FAMILIES` / `SERVICE_TYPE_FAMILY` 与网关
+> `family_for_service_type` 手写映射。`ApplicationLog` 的自定义目录是单元 `origin`（D8），
+> 不是 `scope` 新值。`ProcessMetrics` / `BackupJob` 的 `scope = host`（2026-12-19 确认）；容器级选择（2026-12-19 确认）：授权仍按 `agent × family` 一份（不拆每容器一条），可执行容器选择器放 `WorkSpec` 的 source 参数（容器名/标签/过滤器，由 `wist-contracts` 参数 schema 定义、agentd 执行），`SelectionBasis` 只持久化展开结果（选中/排除的容器标识与原因）作审计，不存执行参数；容器重建按容器名关联，容器消失不自动撤回授权（只在采集结果体现 `no_targets` / `partial`）。
+>
+> **来源参数强类型（D5 已采纳，2026-12-19，方案 A）**：`WorkSpec` 显式新 schema 版本，
+> `units[].sources[]` 按来源 kind 强类型（kind-tagged；target 与参数在 v2 按 kind 拆分）；
+> 旧 v1 平铺 `WorkSpecSource`（`multiline` / `exclude_globs` / `suffixes` / `filters` /
+> `drop_if_contains`）保留解析/编码兼容至下线。版本通过 agentd 能力上报协商——
+> 旧 agentd 只收它认识的 v1 字段（ `deny_unknown_fields` 纪律）；知识库装载、网关授权/自动开面/
+> 自定义日志物化、agentd apply 共用同一份契约校验；`CustomLogSource` 复用 `FileGlob` 参数形状。
+> 加减字段的能力裁剪规则（减法降级、收窄/新增裁源）保持不变。
+> **契约已落（2026-12-19）**：`wist-contracts/src/work.rs` 提供 `WorkSpecV2` / `WorkSpecUnitV2` /
+> `WorkSpecSourceV2`（kind-tagged，自探目标类不带 `target`，`Exporter` 拆 `id`/`arg`）与
+> `WorkSpec::to_v2` / `WorkSpecV2::to_v1`（校验跨 kind 参数与目标形态）；`WORK_SPEC_SCHEMA_VERSIONS`
+> 为能力协商值域；网关/agentd 的切换与 `CustomLogSource` 物化随 P2/P3。
+>
+> **授权来源（D6 已采纳，2026-12-19）**：`StandingWork` 增加受控 `grant_origin`
+> （闭集 `admin` / `template` / `key_service` / `auto_baseline`；`host_config` 不作为授权来源，
+> 自定义日志配置的刷新记 `spec_origin`）；暂停/恢复/撤回不改写原始来源，优先级为
+> 人工 > `key_service` > `auto_baseline`；G1 授权/重新授权时持久化并可查询 `SelectionBasis`
+> （与 `ContentSet::expand` 同一份展开：模板/实例/事实/选中与排除及原因/权限并集/作用域主体）；
+> 配置 ≠ 授权；`auto_baseline` 默认保持开启（仅“无工作”或“全是自动开且未撤回过”时补基线包内模板覆盖且采集就绪的面；只重算 `auto_baseline` 且 active 的 spec；人工/关键服务/暂停/撤回不动，撤回不复活），加租户级网关开关 `auto_baseline_enabled`（默认 `true`，关闭只停新建自动授权与自动重算 spec，不撤回已有 `auto:baseline` 工作，不影响人工/关键服务授权）；`WorkProposal` 本期不接线，模型标 deprecated（`proposal_id` 可空字段保留一版恒空后删）。
+>
+> **采集结果与原因收口（D10 已采纳，2026-12-19）**：`AgentLocalCollection{prerequisites,
+> result, reasons, targets}` 为唯一运行时模型；旧 `status` / `detail` 仅作兼容派生（至少保留一个发布周期，
+> 全部消费方升级后删除；旧网关降级重发仅保留到旧网关淘汰并文档说明降级只有三态）；
+> `unknown ≠ ok`、`no_targets ≠ failure`、软缺陷 `partial`、缺工具 `blocked/cancelled`，
+> 每 tick 全量重算。原因码收敛为 `wist-contracts` 单一 canonical 闭集（预检/选中排除/运行时同源，
+> 含 `collect_not_ready` / `agent_too_old` / `match_unsatisfied` / `fact_not_collected` /
+> `unreadable` / `source_not_resolved`），预检 family state 由原因码派生，不再各造同义词；
+> `SelectionExclusion` 无生产者值先删/标 deprecated。关键服务 `Grant/Collection/intent` 是授权/实例
+> 生命周期，不并入采集结果；模型 `AgentLocalCollection` / `AgentCollectionEntry` 与
+> `wist-agentd/docs/design/collection-status.md` 同步补全。
+>
+> **单一真源（D11 已采纳，2026-12-19）**：值（面/平台/作用域/两维/展示/单元/包/模板/策略表）在
+> `wist-knowledge`（策略表随包按 `catalog_version` 生效，租户覆盖走运行时配置；服务实例→面用
+> `wist-software-kb` profile 的 `log_faces` / `metric_faces`）；形状与执行词汇（`ContentKind` /
+> `SourceKind` / `ExecutionShape` / `TargetMode` / `ImpactScope` / `Exploitability` /
+> `MATCH_KINDS` / `PRIVILEGES` / `LOG_SERVICES` / `EXPORTER_IDS` / 参数 schema / 能力与结果原因闭集）
+> 在 `wist-contracts` + 模型；采集脱敏规则放 `wist-agentd/collection/redaction-policy.toml`
+> （同引擎、独立评审，知识库只引用规则组）；前端 `FAMILY_GROUPS` 仅 UI 展示分组；
+> CI 新增 `check-collection-surfaces.sh` 做全轴对齐；过渡常量标注删除条件。
+>
+> **内网关注与流面拆分（D7 已采纳，2026-12-19）**：共用一套 `WatchFlow` 执行内核
+> （`watch_flow_rule` / BPF `internal_*` / 会话聚合 / `wist.internal_flow/v1` / `FLOW:` / 流存储），
+> 控制形态分开：`NetworkFlow` 只保留 `HostFlow` / `InterfaceFlow` 两个常驻流单元；
+> 常驻内网关注拆为独立面 `InternalFlow`（`ContentKind=FlowRecords`、`ExecutionShape=rule_watch`、
+> `scope=host`），放独立 Feature 包、按主机显式授权、不进基线；限时观测保持
+> `command_kind=watch_flow`（`bounded_watch`，强制 TTL + `watch_flow_report`）。
+> 两者共享基础设施但分别有授权/生命周期/状态投影；规则预算分开或为限时观测预留；
+> 旧 `linux-watch-flow` 授权锁旧 `catalog_version` 兼容，新授权走 `InternalFlow`。
+> **实现已落（D7，2026-12-19）**：`wist-knowledge` 新增 `InternalFlow` 面（27 面 / 52 单元）
+> 与 `linux-internal-flow` 单元/独立 Feature 包 `linux-internal-flow`；`linux-flow` 移除旧单元；
+> agentd 规则预算拆分：总 BPF 16 = 常驻 12 + 限时预留 4。
+>
+> **敏感度两维模型（D9 已采纳，2026-12-19）**：采集侧采用 `impact_scope`
+> （`shared` / `organization` / `individual`，即共有/组织/个人）与 `exploitability`
+> （`unusable` / `high_cost` / `low_cost`，即无法应用/高成本应用/低成本应用，危害递增）两维作为面/单元声明；
+> 混合内容取最严；3×3 映射策略档，保留/读取/脱敏由 `policy(content_kind, 两维, tenant)` 数据推导；
+> 策略档是派生值不另存；永不回传清单独立；采集侧脱敏策略单源化。调查/证据现有 6 档保持不变，
+> 不本期一起改；仅提供粗粒度、单向的 `legacy_6 → 两维` 兼容映射（供跨域展示/检索，不替换证据服务保留/读取判定）。
+> **实现已落（D9，2026-12-19）**：`wist-contracts::sensitivity` 固定两维闭集、3×3
+> `derive_policy_tier` 与 `legacy_6` 单向映射；`wist-knowledge/sensitivity-policy.toml`
+> 随包按 `catalog_version` 生效并由网关装载校验（3×3 一致/单调/保留期只收紧/规则组闭集）；
+> `content_ops` 暴露派生 `policy_tier`（叠加租户策略档下限后仍只收紧）；采集侧脱敏分组与永不回传清单落
+> `wist-agentd/collection/redaction-policy.toml`（引用 investigation 规则 id）；租户运行时覆盖入口
+> `GET/PUT /api/v1/admin/collection/sensitivity-overrides/{content_kind}`（`min_tier` 下限，写操作留审计）。
+>
+> **实现已落（D6 存储，2026-12-19）**：`wist-contracts` `StandingWork` 增加 `grant_origin` / `spec_origin`
+> （存储/管理面保留；下发给 agentd 的 `WorkGrant.standing` 经 `serialize_standing_works_wire` 投影裁掉，线格式与旧版一致）；网关 migration `0054_standing_work_origin.sql` 回填旧数据并新增
+> `standing_work_selection_basis` 表；G1 授权/重新授权写 `SelectionBasis`（与 `ContentSet::expand` 同源），
+> `GET /api/v1/admin/agents/{agent_id}/work` 暴露 `grant_origin` / `spec_origin` / `selection_basis`；
+> `auto_baseline_enabled` 开关与 `grant_origin` 判据已接线；运行时开关
+> `GET/PUT /api/v1/admin/collection/settings`（单例表 `collection_settings`，缺行回落启动配置）。
+>
+> **实现已落（D4 视图，2026-12-19）**：`GET /api/v1/admin/hosts/{host_id}/faces`（载体面 + 服务面/运行方式）与
+> `GET /api/v1/admin/faces/overview`（面覆盖/在采主机数）；`SelectionBasis` 新增 `selected_targets` /
+> `excluded_targets` 承接容器选择器 `name_in` / `name_not_in` 的展开结果。
+>
+> **应用日志来源（D8 已采纳，2026-12-19）****：`CollectionUnit` 增加 `origin ∈ {curated, host_config}`；
+> `ApplicationLog` 保留一个面：Windows `windows-evtlog-application` 为 `curated`，Linux/macOS（及可选 Windows）
+> 的每主机自定义目录物化为 `host_config` 单元 `application-log-<source_id>`；同平台两类并存时**合并选中**，
+> `SelectionBasis` 分别标 origin。删除按面名的 `is_host_configured_family` 特判与 `host_configured`
+> 面级分支（`host_configured` 保留一版作兼容别名，由 origins 派生）；预检/授权/批量重算走同一 origin 管线；
+> 配置 ≠ 授权（配置刷新记 `spec_origin=host_config`，不改 `grant_origin`）；数据面 `raw_log` 保留
+> `family` / `unit` 作为 D8 配套必做项。
+> **实现已落（D8，2026-12-19）**：网关 `custom-log-sources` 已授权时按 curated + host_config 合并派生；
+> 预检视图已展示宿主配置单元（带 `origin`）；`ApplicationLog` 数据面由专属 `application_log` WPL/OML
+> 与 `log_application` sink 接住并保留 `family` / `unit` / `agent`。
+>
+> **边界与独立通道（D12 已采纳，2026-12-19）**：发现（`DSNAP` / `DiscoveryAspect`）、调查
+> （`InvestigationTopic` / `IVSREP`）、云资产采集（`wist-harvest` / `HarvestWork`）与一次性动作
+> （`OneShotWork` / `ActionPlan`）**不并入**采集面；各自保留独立词表、授权对象与产物，只在边界上引用
+> 本文件名词。可共享协议形态与基础设施（`WorkGrant{standing, one_shot, sequence}` 投递信封、
+> mTLS 接入与证书续期、`poll/ack/result` 与 `plan_version` 漂移判定），但**不共享** `CollectionFamily`
+> 词表、`agent × family` 授权对象、agentd work 表与状态/统计；`WorkGrant` 是投递信封而非采集名词，
+> 采集状态/预检/统计只计 `StandingWork`，`OneShotWork` 分开投影；`HarvestWork.assets` 称为
+> `asset selector`，`family=inventory` 不进入采集面闭集；发现产物是采集的事实输入（`match` / 关键服务），
+> 不是采集面。各设计文档统一口径并互引本节。
+
 | 概念 | 说明 |
 |---|---|
+| **采集授权** `CollectionGrant`（存量 `StandingWork`） | 某台机器上「一个面一份」的持续期望状态，带 `spec`、`plan_version` 与 `catalog_version`；幂等、可重拉；暂停 ≠ 撤回 |
 | **采集面** `CollectionFamily` | 要看见哪一类事件（需求），平台无关。闭集，只增不改名 |
-| **采集单元** `CollectionUnit` | 某个面上的具体内容：来源 + 解析规则 + 就绪度 |
+| **采集单元** `CollectionUnit` | 某个面上的具体内容：来源 + 读法 + 规则引用 + 采集就绪度；可执行来源由 `CollectionSource` 表达 |
+| **采集产物** `CollectionProduct` | 面持续产生的日志记录 / 指标序列 / 流记录（携带 `family` / `unit` / `record_schema`，按 `impact_scope` × `exploitability` 分类） |
 | **内容包** `ContentPack` | 可复用的单元组合（基线包 / 特性包） |
 | **工作模板** `WorkTemplate` | 某类机器该采哪些面（包组合，不是继承） |
-| **常驻工作** `StandingWork` | 某台机器上「一个面一份」的授权，带 `spec` 与 `plan_version` |
 | **采集能力** `Capability` | agentd 在指定平台/契约版本下能执行的具体操作集合（见 §6） |
 
 ---
@@ -564,7 +709,7 @@ wist-verify collect \
 
 **第 1 步：词表数据化（消掉网关发版）** —— ✅ 已完成（2026-10-18）
 
-- ✅ 知识库新增 `[[families]]` 词表块（`catalog.toml`，18 个面 + 中英文案 + 平台归属）；
+- ✅ 知识库新增 `[[families]]` 词表块（`catalog.toml`，当时 18 个面 / 现 26 个面 + 中英文案 + 平台归属）；
 - ✅ 网关装载时以词表替代 `FAMILIES`，平台归属改读词表 `platforms`（常量仅作旧包回落）；
 - ✅ 追加式校验（删除 / 改名 / 复用即拒，回滚除外）；
 - ✅ 模型与词表一致由测试钉住（`the_knowledge_vocabulary_matches_the_model`）。

@@ -24,7 +24,7 @@ variant CollectionFamily {
   meta {
     label zh "采集面"
     label en "Collection Family"
-    summary zh "工作内容的分类面（**闭集**，共 26 个）：登录、提权、软件变更、服务、崩溃、网络、重启、系统杂项、应用日志、指标、容器日志、流量检测、网络流记录、关键进程指标、容器指标，以及 macOS 侧重、Linux 侧重与外部系统指标的面。面描述**需求**（要看见什么类别的事件），不是**载体**（从哪个文件/接口拿）；只增不改名，改名即新面 + 旧面 deprecated。"
+    summary zh "工作内容的分类面（**闭集**，共 27 个）：登录、提权、软件变更、服务、崩溃、网络、重启、系统杂项、应用日志、指标、容器日志、流量检测、网络流记录、内网关注流、关键进程指标、容器指标，以及 macOS 侧重、Linux 侧重与外部系统指标的面。面描述**需求**（要看见什么类别的事件），不是**载体**（从哪个文件/接口拿）；只增不改名，改名即新面 + 旧面 deprecated。"
     tags "control", "collection", "content"
   }
 
@@ -32,9 +32,11 @@ variant CollectionFamily {
   // SoftwareChange 系统与软件变更、ServiceLifecycle 服务生命周期（launchd/systemd）、
   // CrashPanic 崩溃与内核 panic、NetworkFirewall 网络/防火墙/WiFi、RebootPower 关机重启、
   // MiscSystem 系统杂项、HostMetrics 主机指标、
-  // ApplicationLog 应用日志（**没有知识库单元**：采集目录由管理 API 按主机配置，
-  //   物化成一个固定单元 `application-log`；它描述的是“业务应用自己的日志”，
-  //   与 MiscSystem（系统杂项）量级/保留期/消费者都不同，所以单开一面）。
+  // ApplicationLog 应用日志（Windows 有 curated 知识库单元 `windows-evtlog-application`；
+  //   Linux/macOS 由管理 API 按主机配置目录，物化为 `host_config` 单元
+  //   `application-log-<source_id>`；同平台两类并存时合并选中，D8。
+  //   它描述的是“业务应用自己的日志”，与 MiscSystem（系统杂项）量级/保留期/消费者
+  //   都不同，所以单开一面）。
   LoginSession PrivilegeExecution SoftwareChange ServiceLifecycle CrashPanic NetworkFirewall RebootPower MiscSystem HostMetrics ApplicationLog
 
   // macOS 侧重：PrivacyTcc 隐私授权与 Keychain、GatekeeperQuarantine 隔离来源、
@@ -53,8 +55,10 @@ variant CollectionFamily {
   //   与 NetworkFirewall 不同：那个回答「被拦了什么、策略变没变」，这里回答「和谁、
   //   哪个端口、多大量」；与 TrafficInspection 也不同：那个是 IDS 的告警事件，这里是
   //   无告警的通信事实。四个网络相关的面（NetworkFirewall / NetworkService /
-  //   TrafficInspection / NetworkFlow）各回答一个问题，不合并）。
-  KernelSystem DatabaseService StorageHealth ContainerWorkload ComputeWorkload BackupJob NetworkService TrafficInspection NetworkFlow
+  //   TrafficInspection / NetworkFlow）各回答一个问题，不合并）、
+  // InternalFlow 内网关注流（常驻 WatchFlow 规则命中的会话级记录，D7；与 NetworkFlow
+  //   共用执行内核，但控制形态/授权/预算分开；限时观测仍走 command_kind=watch_flow）。
+  KernelSystem DatabaseService StorageHealth ContainerWorkload ComputeWorkload BackupJob NetworkService TrafficInspection NetworkFlow InternalFlow
 
   // 外部系统指标（平台 linux）：端点 / 协议 / 凭据只来自 agentd 本机自探，
   // 工作单元的 source `target` 只认 `auto`。与上面的「日志面」并列，但走 `collect_metrics`。

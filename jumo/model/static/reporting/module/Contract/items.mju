@@ -145,6 +145,9 @@ struct LogsCapabilities {
   supported
   input_kinds
   output_kinds
+  // 采集协商（D3/D5）：支持的 ContentKind 与 WorkSpec schema 版本。
+  content_kinds
+  work_spec_schema_versions
 }
 
 struct UpgradeCapabilities {

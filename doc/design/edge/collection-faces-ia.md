@@ -1,7 +1,16 @@
 # 采集面分层与页面信息架构
 
-> 状态：设计稿（2026-12-04）。依据现场反馈「采集面 = 主机面 + 关键服务面（日志/指标）」细化，
+> 状态：设计稿（2026-12-04；**scope 契约化已采纳 D4，2026-12-19**）。依据现场反馈「采集面 = 主机面 + 关键服务面（日志/指标）」细化，
 > 并把「容器」归为**运行方式**而不是一种面的类别。
+>
+> **P2 网关实现已落（2026-12-19）**：`service_type → faces` 改读 `service-faces.toml`（无手写映射）；
+> `GET /api/v1/admin/hosts/{host_id}/faces` 与 `GET /api/v1/admin/faces/overview` 已接入；
+> 载体/服务面按知识库 `content_kind` / `scope` 与就绪度派生。
+>
+> **D4 口径**：`scope` 进入知识库 `catalog.toml` 与模型闭集，取值统一为
+> `host` / `container` / `service_instance`（本文旧稿的 `service` 即 `service_instance`）；
+> 授权对象仍是 `agent × family`，`scope` 决定授权单位/页面分区/关键服务映射/选中依据主体。
+> 本文 §7 的 P1/P2 仍待实施（catalog 字段、profile 校准、去手写映射）。
 
 ## 1. 三层模型
 
@@ -31,7 +40,7 @@ flowchart TB
   `container`；`package` / `executable` / `systemd_unit` → `host`。
 - **面的分类**：知识库 `catalog.toml` 的每个 family 增加两个属性（**本期新增**）：
   - `kind`：`logs` | `metrics`（**事件类面也归 `logs`**：`LoginSession` / `CrashPanic` 等不单开 `events`）
-  - `scope`：`host` | `container` | `service`
+  - `scope`：`host` | `container` | `service_instance`（D4；旧称 `service`）
 - **就绪度**：沿用知识库单元的 capability readiness（`active` / `draft`）。
   draft 的面可以授权，但不驱动采集（`granted + off`）。
 - **可采集**：`就绪 ∧ 可达`。
@@ -47,7 +56,7 @@ flowchart TB
 [[families]]
 id       = "DatabaseMetrics"
 kind     = "metrics"
-scope    = "service"
+scope    = "service_instance"
 # …
 [[families]]
 id       = "ContainerWorkload"
@@ -160,13 +169,13 @@ flowchart LR
 
 ### 4.5 采集目录 / 日志观测
 
-不变。`ApplicationLog` 属于主机面（按主机配置目录，配置即授权）。
+不变。`ApplicationLog` 属于主机面（按主机配置目录）；**配置 ≠ 授权**：配置只决定物化哪些单元，授权仍走标准入口（D6 已采纳，2026-12-19）。
 
 ## 5. 交互规则
 
 - 授权默认**不采**（内置默认集已清空，见 key-service-collection.md §6.5）。
 - 手动 > 默认；批量只作用于当前选中的实例。
-- **载体面的授权单位是容器**：每个容器一条（容器重建后凭容器名重新关联）；主机面才是整机。
+- **载体面的授权仍按面一份**（`agent × family`）：容器选择由 `WorkSpec` source 参数的容器选择器表达（容器名/标签/过滤器），`SelectionBasis` 记录选中/排除的容器标识与原因；容器重建后凭容器名重新关联，容器消失不自动撤回授权（2026-12-19 确认）。
 - **k8s 本期用 `container` 近似**：`k8s` 不作为独立 `form` 出现，按容器运行处理。
 - draft 面：可授权、不驱动，页面上标「未就绪」，不进入「可采集」。
 - 内部资源（无宿主端点）：服务面不可采；载体面仍可采（容器指标/日志不依赖发布端口）。
@@ -202,5 +211,5 @@ P1/P2 可独立发版；P3 与 P4 可分批。
 
 仍开放：
 
-1. `ApplicationLog` 在「采集面」页如何计数（按主机配置，不是按面就绪度）。
+1. `ApplicationLog` 在「采集面」页如何计数：D8 后按 `curated` / `host_config` 来源分别展示；Windows curated 单元计入目录就绪度，host_config 目录按主机配置计数；两者并存时合并选中（2026-12-19 已采纳，未实施）。
 2. 容器重建后载体面的授权跟什么走：容器名（部署命名）还是镜像 + 端口组合？
