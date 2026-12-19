@@ -10,7 +10,7 @@
 > **D4 口径**：`scope` 进入知识库 `catalog.toml` 与模型闭集，取值统一为
 > `host` / `container` / `service_instance`（本文旧稿的 `service` 即 `service_instance`）；
 > 授权对象仍是 `agent × family`，`scope` 决定授权单位/页面分区/关键服务映射/选中依据主体。
-> 本文 §7 的 P1/P2 仍待实施（catalog 字段、profile 校准、去手写映射）。
+> §7 的 P1/P2 已实施（catalog 字段、profile 校准、去手写映射）；P3/P4 页面分批跟进。
 
 ## 1. 三层模型
 

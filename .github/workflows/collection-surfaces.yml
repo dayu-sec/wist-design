@@ -1,0 +1,94 @@
+name: Collection Surfaces
+
+# 采集面 / 单元 / 轴 A 派生 / ExecutionShape / TargetMode / 策略表 / 服务投影的漂移闸门：
+# 模型 ↔ 知识库 ↔ contracts ↔ software-kb ↔ web。
+#
+# 对端仓按 `alpha` 通道检出（制品的发版顺序是 alpha → beta → main）。
+# 仓是私有的话，把 token 换成有读权限的 PAT（或 GitHub App token）。
+
+on:
+  push:
+    branches:
+      - "*"
+  pull_request:
+    types: [opened, reopened, synchronize]
+    branches:
+      - "*"
+  schedule:
+    # 每周一 03:23 UTC：对端仓动了但本仓没动时，也要能红。
+    - cron: "23 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      peer_ref:
+        description: 对端仓（contracts / knowledge / software-kb / web）的分支或标签
+        required: false
+        default: alpha
+
+permissions:
+  contents: read
+
+env:
+  PEER_REF: ${{ github.event.inputs.peer_ref || 'alpha' }}
+
+jobs:
+  vocabulary:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout wist-design
+        uses: actions/checkout@v7
+
+      - name: Checkout wist-contracts
+        uses: actions/checkout@v7
+        with:
+          repository: dayu-sec/wist-contracts
+          # 组件仓（contracts）发版走 main，不走 alpha 通道。
+          ref: main
+          path: _peer/wist/wist-contracts
+
+      - name: Checkout wist-knowledge
+        uses: actions/checkout@v7
+        with:
+          repository: dayu-sec/wist-knowledge
+          ref: ${{ env.PEER_REF }}
+          path: _peer/wist/wist-knowledge
+
+      - name: Checkout wist-software-kb
+        uses: actions/checkout@v7
+        with:
+          repository: dayu-sec/wist-software-kb
+          ref: ${{ env.PEER_REF }}
+          path: _peer/wist/wist-software-kb
+
+      - name: Checkout wist-gateway-web
+        uses: actions/checkout@v7
+        with:
+          repository: dayu-sec/wist-gateway-web
+          ref: ${{ env.PEER_REF }}
+          path: _peer/wist/wist-gateway-web
+
+      - name: Checkout wist-gateway
+        uses: actions/checkout@v7
+        with:
+          repository: dayu-sec/wist-gateway
+          ref: ${{ env.PEER_REF }}
+          path: _peer/wist/wist-gateway
+
+      - name: Checkout wist-agentd
+        uses: actions/checkout@v7
+        with:
+          repository: dayu-sec/wist-agentd
+          ref: ${{ env.PEER_REF }}
+          path: _peer/wist/wist-agentd
+
+      - name: Checkout wist-validate
+        uses: actions/checkout@v7
+        with:
+          repository: dayu-sec/wist-validate
+          # 组件仓（validate）发版走 main。
+          ref: main
+          path: _peer/wist/wist-validate
+
+      # 退出码即门禁：模型 / 知识库 / contracts / software-kb / web 任一处漂移 → 1。
+      - name: Check collection surfaces
+        run: |
+          scripts/check-collection-surfaces.sh _peer

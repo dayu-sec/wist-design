@@ -53,6 +53,71 @@ variant CollectionSourceKind {
   WatchFlow
 }
 
+// 执行形态（轴 B，D2 闭集）：由 `CollectionSourceKind` 派生，不写进目录。
+// 与 `wist-contracts::work::execution_shape` 一致。
+variant CollectionExecutionShape {
+  meta {
+    label zh "采集执行形态"
+    label en "Collection Execution Shape"
+    summary zh "单元来源怎么持续执行（轴 B）：持续跟读、周期导出、周期指标、窗口聚合、常驻规则观察、限时规则观察。"
+    tags "control", "collection", "execution"
+  }
+
+  ContinuousTail
+  PeriodicExport
+  PeriodicMetric
+  WindowAggregate
+  RuleWatch
+  BoundedWatch
+}
+
+// 目标寻址模式（轴 C，D2 闭集）：谁决定来源的 target。
+// 与 `wist-contracts::work::target_mode` 一致；是 SourceKind 的契约属性，不在目录手写。
+variant CollectionTargetMode {
+  meta {
+    label zh "目标寻址模式"
+    label en "Collection Target Mode"
+    summary zh "谁决定来源的目标：知识库策展路径/导出器/谓词、间隔、本机自探、策展签名、平台按主机落实、规则 DSL。"
+    tags "control", "collection", "source"
+  }
+
+  CuratedPath
+  CuratedExporter
+  CuratedPredicate
+  Interval
+  SelfDiscovered
+  CuratedSignature
+  PlatformAssigned
+  RuleDsl
+}
+
+// 参数 schema 字段类型（轴 G，D2）：契约可构造即合法。
+// kind ∈ String | OptionalString | StringList | ContainerFilters。
+struct CollectionSourceParam {
+  meta {
+    label zh "来源参数 schema 字段"
+    summary zh "一种来源的一个参数字段（名称/类型/是否必填），与 WorkSpec v2 kind-tagged 来源一一对应。"
+    tags "control", "collection", "params"
+  }
+
+  name: String
+  kind: String
+  required: Boolean
+}
+
+struct CollectionSourceParamSchema {
+  meta {
+    label zh "来源参数 schema"
+    summary zh "一种来源的执行形态、目标寻址模式与参数 schema 描述（与 wist-contracts::work::source_param_schema 同源）。"
+    tags "control", "collection", "params"
+  }
+
+  source_kind: CollectionSourceKind
+  execution_shape: CollectionExecutionShape
+  target_mode: CollectionTargetMode
+  params: List<CollectionSourceParam>
+}
+
 struct CollectionSource {
   meta {
     label zh "采集来源"
@@ -118,7 +183,8 @@ struct CollectionUnit {
   unique unit_id: String
   // 所属采集面：模板按面清点覆盖，面的全集见 families.mju。
   family: CollectionFamily
-  // collect_logs | collect_metrics
+  // collect_logs | collect_metrics | collect_flows（由所属面的 content_kind 派生，
+  // 旧流单元可能保留 collect_logs 兼容到迁移收口）。
   capability: String
   // macos | linux | windows
   platform: String
@@ -359,6 +425,19 @@ struct SelectionTargetExclusion {
   condition: String?
 }
 
+// 选中单元及其来源（D8 审计）：同一份 SelectionBasis 内 unit_id 唯一。
+struct SelectionUnitOrigin {
+  meta {
+    label zh "选中单元来源"
+    summary zh "选中单元来自知识库策展（curated）还是宿主配置（host_config）；旧快照缺省为空。"
+    tags "control", "collection", "audit"
+  }
+
+  unit_id: String
+  // curated | host_config
+  origin: String
+}
+
 // 选中依据（审计）：回答“为什么这台机器采了这些”。
 struct SelectionBasis {
   meta {
@@ -378,6 +457,8 @@ struct SelectionBasis {
   // 结构化的事实依据（不是自由文本：审计与“为什么没采”都要能机检）。
   facts_used: List<SelectionFact>
   selected_units: List<String>
+  // 选中单元的 origin（D8）；旧快照可为空，消费方按 catalog origin 或 curated 兼容。
+  selected_unit_origins: List<SelectionUnitOrigin>
   excluded_units: List<SelectionExclusion>
   // 容器选择器展开结果（D4）：选中的容器标识（容器名）
   selected_targets: List<String>

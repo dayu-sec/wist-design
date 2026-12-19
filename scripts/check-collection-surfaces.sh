@@ -55,6 +55,26 @@ EXPLOITABILITIES = {"unusable", "high_cost", "low_cost"}
 PLATFORMS = {"linux", "macos", "windows"}
 UNIT_ORIGINS = {"curated", "host_config"}
 CAPABILITIES = {"collect_logs", "collect_metrics", "collect_flows"}
+CAPABILITY_BY_CONTENT_KIND = {
+    "Logs": "collect_logs",
+    "Metrics": "collect_metrics",
+    "FlowRecords": "collect_flows",
+}
+SOURCE_CONTENT_KIND = {
+    "FileGlob": "Logs",
+    "Exporter": "Logs",
+    "UnifiedLogPredicate": "Logs",
+    "MetricInterval": "Metrics",
+    "KafkaCluster": "Metrics",
+    "MysqlInstance": "Metrics",
+    "PostgresInstance": "Metrics",
+    "DorisCluster": "Metrics",
+    "KeyProcessMetrics": "Metrics",
+    "ContainerMetrics": "Metrics",
+    "HostFlow": "FlowRecords",
+    "InterfaceFlow": "FlowRecords",
+    "WatchFlow": "FlowRecords",
+}
 
 fail = 0
 
@@ -113,6 +133,18 @@ def read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def parse_contract_module(text: str, module: str) -> set[str]:
+    """取 `pub mod <module> { ... }` 里的字符串常量值。"""
+    match = re.search(rf"pub mod {re.escape(module)}\s*\{{(.*?)\n\}}", text, re.S)
+    if not match:
+        return set()
+    return set(re.findall(r'pub const [A-Z0-9_]+: &str = "([a-z_]+)";', match.group(1)))
+
+
+def camel_to_snake(name: str) -> str:
+    return re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
+
+
 # ── 1. 模型 ↔ 知识库：面闭集 ────────────────────────────────────────────────
 model_families = parse_variant(read_text(MODEL_FAMILIES), "CollectionFamily")
 try:
@@ -152,6 +184,26 @@ else:
     print("      仅模型:", sorted(model_sources - contract_sources))
     print("      仅 contracts:", sorted(contract_sources - model_sources))
 
+for model_variant, module_name in (
+    ("CollectionExecutionShape", "execution_shape"),
+    ("CollectionTargetMode", "target_mode"),
+):
+    model_values = {camel_to_snake(value) for value in parse_variant(read_text(MODEL_ITEMS), model_variant)}
+    module_match = re.search(rf"pub mod {module_name}\s*\{{(.*?)\n\}}", rust_text, re.S)
+    contract_values = (
+        set(re.findall(r'pub const [A-Z0-9_]+: &str = "([a-z_]+)";', module_match.group(1)))
+        if module_match
+        else set()
+    )
+    if not model_values or not contract_values:
+        bad(f"没能从模型或 contracts 解析出 {model_variant} 闭集")
+    elif model_values == contract_values:
+        pass_(f"模型 ↔ contracts {model_variant} 一致（{len(model_values)} 种）")
+    else:
+        bad(f"模型 {model_variant} ↔ contracts {module_name} 不一致")
+        print("      仅模型:", sorted(model_values - contract_values))
+        print("      仅 contracts:", sorted(contract_values - model_values))
+
 # ── 3. 知识库面的类别级字段与闭集 ──────────────────────────────────────────
 label_errors = []
 for f in families:
@@ -180,9 +232,10 @@ if label_errors:
 else:
     pass_(f"catalog.toml 面字段与闭集完整（{len(families)} 个面）")
 
-# ── 4. 知识库单元：引用、origin、平台、来源 kind ──────────────────────────
+# ── 4. 知识库单元：引用、origin、平台、来源 kind、轴 A 派生 ────────────────
 unit_errors = []
 seen_units: set[str] = set()
+family_content_kind = {f.get("id"): f.get("content_kind") for f in families}
 for u in units:
     uid = u.get("unit_id", "?")
     if uid in seen_units:
@@ -197,16 +250,28 @@ for u in units:
         unit_errors.append(f"{uid}: origin={u.get('origin')!r} 不在闭集 {sorted(UNIT_ORIGINS)}")
     if u.get("capability") not in CAPABILITIES:
         unit_errors.append(f"{uid}: capability={u.get('capability')!r} 不在闭集")
+    content_kind = family_content_kind.get(fam)
+    expected_capability = CAPABILITY_BY_CONTENT_KIND.get(content_kind)
+    if expected_capability and u.get("capability") != expected_capability:
+        unit_errors.append(
+            f"{uid}: capability={u.get('capability')!r} 与面 {fam} content_kind={content_kind!r} "
+            f"派生的 {expected_capability!r} 不一致"
+        )
     for src in u.get("sources", []):
         kind = src.get("kind")
         if kind not in contract_sources:
             unit_errors.append(f"{uid}: 来源 kind {kind!r} 不在 contracts 闭集")
+        elif content_kind and SOURCE_CONTENT_KIND.get(kind) != content_kind:
+            unit_errors.append(
+                f"{uid}: 来源 kind {kind!r} 属于 {SOURCE_CONTENT_KIND.get(kind)!r}，"
+                f"与面 {fam} content_kind={content_kind!r} 不一致"
+            )
 if unit_errors:
     bad(f"catalog.toml 单元有 {len(unit_errors)} 处问题")
     for e in unit_errors[:20]:
         print("      " + e)
 else:
-    pass_(f"catalog.toml 单元引用/origin/来源 kind 一致（{len(units)} 个单元）")
+    pass_(f"catalog.toml 单元引用/origin/来源 kind/轴 A 派生一致（{len(units)} 个单元）")
 
 # ── 5. 包 / 模板引用 ───────────────────────────────────────────────────────
 for path, section, keys in (
@@ -372,6 +437,11 @@ if need(SERVICE_FACES, env_exit=False) and SOFTWARE_KB.exists():
             names.update(str(a).lower() for a in doc.get("aliases", []))
             products.append((names, doc))
         errs = []
+        if faces_doc.get("catalog_version") != catalog_doc.get("catalog_version"):
+            errs.append(
+                f"catalog_version={faces_doc.get('catalog_version')!r} 与 catalog.toml "
+                f"{catalog_doc.get('catalog_version')!r} 不一致"
+            )
         for service_type, spec in faces_doc.get("service_types", {}).items():
             for field in ("log_faces", "metric_faces"):
                 for fam in spec.get(field, []):
@@ -400,6 +470,81 @@ if need(SERVICE_FACES, env_exit=False) and SOFTWARE_KB.exists():
             pass_(f"service-faces.toml ↔ software-kb profile 一致（{len(faces_doc.get('service_types', {}))} 种服务类型）")
 else:
     print(f"SKIP 找不到服务类型投影或 software-kb（{SERVICE_FACES}）")
+
+# ── 10. 结果/原因词表与消费方接线（D10）──────────────────────────────
+LOCAL_WORK = REPO / "wist/wist-contracts/src/local_work.rs"
+VALIDATE_COLLECTION = REPO / "wist/wist-validate/src/collection.rs"
+GATEWAY_AGENT_OPS = REPO / "wist/wist-gateway/src/api/agent_ops.rs"
+AGENTD_COLLECTION_HEALTH = REPO / "wist/wist-agentd/src/runtime/collection_health.rs"
+if need(LOCAL_WORK, env_exit=False):
+    local_work = read_text(LOCAL_WORK)
+    REQUIRED_CLOSED_SETS = {
+        "collection_prerequisites": {"ready", "blocked"},
+        "collection_result": {"success", "partial", "failure", "cancelled", "pending"},
+        "collection_target_status": {"succeeded", "failed", "pending"},
+        "collection_status": {"ok", "degraded", "failed", "unknown", "paused"},
+        "collection_reason_kind": {
+            "collect_not_ready",
+            "agent_too_old",
+            "match_unsatisfied",
+            "fact_not_collected",
+            "unreadable",
+            "source_not_resolved",
+        },
+    }
+    errs = []
+    for module_name, required in REQUIRED_CLOSED_SETS.items():
+        values = parse_contract_module(local_work, module_name)
+        missing = sorted(required - values)
+        if not values:
+            errs.append(f"local_work.rs: 没解析到 {module_name} 闭集")
+        elif missing:
+            errs.append(f"{module_name}: 缺少 {missing}")
+    if errs:
+        bad(f"wist-contracts 结果/原因闭集有问题（{len(errs)} 处）")
+        for e in errs[:15]:
+            print("      " + e)
+    else:
+        pass_("wist-contracts 结果/原因闭集齐全（prerequisites/result/status/target/reason）")
+
+    consumers = [
+        (
+            "wist-validate",
+            VALIDATE_COLLECTION,
+            [
+                "validate_agent_status_report",
+                "collection_prerequisites::is_valid",
+                "collection_result::is_valid",
+                "collection_target_status::is_valid",
+                "collection_reason_kind::is_valid",
+            ],
+        ),
+        (
+            "wist-gateway",
+            GATEWAY_AGENT_OPS,
+            ["wist_validate::collection::validate_agent_status_report"],
+        ),
+        (
+            "wist-agentd",
+            AGENTD_COLLECTION_HEALTH,
+            [
+                "collection_prerequisites",
+                "collection_result",
+                "collection_reason_kind",
+                "collection_status",
+            ],
+        ),
+    ]
+    for label, path, markers in consumers:
+        if not path.exists():
+            print(f"SKIP 找不到 {label}（{path}）")
+            continue
+        text = read_text(path)
+        missing = [marker for marker in markers if marker not in text]
+        if missing:
+            bad(f"{label} 未接线到 canonical 结果词表：缺 {missing}")
+        else:
+            pass_(f"{label} 使用 canonical 结果词表")
 
 sys.exit(fail)
 PY
