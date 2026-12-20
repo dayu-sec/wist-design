@@ -482,7 +482,6 @@ if need(LOCAL_WORK, env_exit=False):
         "collection_prerequisites": {"ready", "blocked"},
         "collection_result": {"success", "partial", "failure", "cancelled", "pending"},
         "collection_target_status": {"succeeded", "failed", "pending"},
-        "collection_status": {"ok", "degraded", "failed", "unknown", "paused"},
         "collection_reason_kind": {
             "collect_not_ready",
             "agent_too_old",
@@ -505,7 +504,7 @@ if need(LOCAL_WORK, env_exit=False):
         for e in errs[:15]:
             print("      " + e)
     else:
-        pass_("wist-contracts 结果/原因闭集齐全（prerequisites/result/status/target/reason）")
+        pass_("wist-contracts 结果/原因闭集齐全（prerequisites/result/target/reason）")
 
     consumers = [
         (
@@ -531,7 +530,6 @@ if need(LOCAL_WORK, env_exit=False):
                 "collection_prerequisites",
                 "collection_result",
                 "collection_reason_kind",
-                "collection_status",
             ],
         ),
     ]

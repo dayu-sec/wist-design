@@ -67,8 +67,6 @@ actor AdminOperator {
   can AdminListAgentRevocations
   can AdminGrantWork
   can AdminRevokeWork
-  can AdminProposeWork
-  can AdminReviewWork
   can AdminPauseWork
   can AdminResumeWork
   can AdminViewAgentPurpose

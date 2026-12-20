@@ -203,28 +203,6 @@ message<command> AdminRevokeWork = OperatorRequest {
   reason_code: String
 }
 
-// 提出采集内容变更提案。
-//
-// 现状：提出方也是人（亦可直接在 AdminGrantWork 里直填 spec）。
-// 将来：由反馈统计（miss/residue/error）产出“建议”，但路径不变 —— 仍必须经 AdminReviewWork 审定。
-message<command> AdminProposeWork = OperatorRequest {
-  agent_id: String
-  work_id: String?
-  family: CollectionFamily
-  mode: String
-  catalog_version: Int
-  facts_used: List<SelectionFact>
-  selected_units: List<String>
-  proposed_spec: String
-}
-
-// 审定提案：approved 后才能凭 proposal_id 授权生效（rejected 则留下驳回留痕）。
-message<command> AdminReviewWork = OperatorRequest {
-  proposal_id: String
-  decision: String
-  review_note: String?
-}
-
 // 暂停工作：work_id 为空 = 暂停该 Agent 的全部工作（维护/应急的一键停）。
 // 常驻：保留授权与版本，恢复后继续用同一版本；Agent 重启后仍然是暂停。
 // 一次性：只有 interruptible 的动作允许 running 期间暂停，否则应拒绝；
@@ -376,16 +354,6 @@ interface WistGatewayManagementInterface {
   entry AdminRevokeWork {
     actor AdminOperator
     output WorkReceipt
-  }
-
-  entry AdminProposeWork {
-    actor AdminOperator
-    output WorkProposal
-  }
-
-  entry AdminReviewWork {
-    actor AdminOperator
-    output WorkProposal
   }
 
   entry AdminPauseWork {
@@ -613,30 +581,6 @@ flow AdminRevokeWorkFlow {
 
   actor AdminOperator
   trigger AdminRevokeWork
-}
-
-flow AdminProposeWorkFlow {
-  meta {
-    label zh "提出工作提案"
-    label en "Propose Agent Work Flow"
-    summary zh "提出采集内容变更提案（含选中依据），等待人工审定。"
-    tags "admin", "agent-work", "proposal"
-  }
-
-  actor AdminOperator
-  trigger AdminProposeWork
-}
-
-flow AdminReviewWorkFlow {
-  meta {
-    label zh "审定工作提案"
-    label en "Review Agent Work Flow"
-    summary zh "人工审定采集内容变更提案：采集范围即合规边界，批准后凭 proposal_id 授权才生效。"
-    tags "admin", "agent-work", "review"
-  }
-
-  actor AdminOperator
-  trigger AdminReviewWork
 }
 
 flow AdminPauseWorkFlow {

@@ -75,7 +75,7 @@ struct AgentLocalStandingWork {
 //
 // 唯一运行时模型（D10）是**多字段、正变的**：`prerequisites`（前置条件）+ `result`（执行结果）+
 // `reasons`（原因，不参与判定）+ `targets`（指标逐目标结果）。
-// 旧 `status` / `detail` 仅作滚动升级兼容派生（至少保留一个发布周期后删除），
+// 旧 `status` / `detail` 已删除（反序列化时兼容读取旧报文并映射到新模型），
 // 不再以单一状态折叠：unknown ≠ ok、no_targets ≠ failure。
 struct AgentLocalCollection {
   // 前置条件闭集：ready | blocked（缺失项见 reasons）。
@@ -86,10 +86,6 @@ struct AgentLocalCollection {
   reasons: List<CollectionReason>
   // 本机时钟：得出这个结论的那一轮采集。
   observed_at: String
-  // 兼容字段（滚动升级期）：旧 agentd 只报 status / detail；新消费方以 result 为准。
-  status: String
-  // 兼容字段：旧版人看说明；新模型用 reasons。
-  detail: String
   // 指标类采集的逐目标结果；日志类为空。
   targets: List<AgentLocalCollectionTarget>
 }

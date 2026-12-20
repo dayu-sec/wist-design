@@ -64,11 +64,8 @@ struct StandingWork {
   // **不携带 capability 作为工作级字段**：该面由哪个采集器承接，由 spec 里的单元各自决定。
   spec: String
   // 本工作按**哪一版目录**展开（物化溯源 + 版本锁）：目录换版**不追改**已授权工作，
-  // 要让这台机器跟到新版，走新提案 + 审定（与 template_version 同一条不变式）。
+  // 要让这台机器跟到新版，走重新授权（与 template_version 同一条不变式）。
   catalog_version: Int
-  // 生效依据：指向已批准的提案。**已弃用（D6，2026-12-19）**：`WorkProposal` 本期不接线，
-  // 可空字段保留一版恒空后删除。采集范围变更留审由 `grant_origin` + `SelectionBasis` 表达。
-  proposal_id: String?
   // 期望版本：网关每次改动 +1；Agent 上报实际版本，与它比对即得漂移。
   plan_version: Int
   effective_from: DateTime
@@ -274,35 +271,4 @@ event WorkResumed {
 }
 
 // 工作内容的取值空间（采集面 / 采集单元 / 常驻工作模板 / 选中依据）见 Control.Agent.Content；
-// 本文件只保留“工作”本身与内容变更提案。
-
-// 采集内容变更提案：审定后才生效。
-// **DEPRECATED（D6，2026-12-19）**：本期不接线（无 API/存储/页面/生产者，`proposal_id` 恒空），
-// 授权溯源由 `StandingWork.grant_origin` + `SelectionBasis` 承担；模型暂留一版后删除。
-//
-// 现在提出方也是人（人工直填 spec）；将来由反馈统计产出“建议”，
-// 但**路径不变**：一律得人工审定后才成为 spec（采集范围就是合规边界）。
-struct WorkProposal {
-  meta {
-    label zh "工作提案（已弃用）"
-    label en "Work Proposal (deprecated)"
-    summary zh "【已弃用】采集内容的变更提案：经人工审定（approved）后才能凭 proposal_id 授权生效；本期不接线，溯源改由 grant_origin + SelectionBasis。"
-    tags "control", "work", "proposal"
-  }
-
-  unique proposal_id: String
-  agent_id: String
-  // 变更既有常驻工作时指向它；新建时为空。
-  work_id: String?
-  // 提案针对**哪个面**的内容（与工作同粒度：面）。
-  family: CollectionFamily
-  basis: SelectionBasis
-  proposed_spec: String
-  // proposed | approved | rejected | withdrawn
-  status: String
-  proposed_by: String
-  reviewed_by: String?
-  reviewed_at: DateTime?
-  review_note: String?
-  created_at: DateTime
-}
+// 本文件只保留“工作”本身。

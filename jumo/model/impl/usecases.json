@@ -297,8 +297,7 @@
         }
       ],
       "gaps": [
-        "一次性工作的 interruptible 一律按不可中断收（动作目录未就位），即暂时不允许运行中暂停",
-        "proposal_id 恒为空：AdminProposeWork / AdminReviewWork 还没有代码落点"
+        "一次性工作的 interruptible 一律按不可中断收（动作目录未就位），即暂时不允许运行中暂停"
       ]
     },
     {

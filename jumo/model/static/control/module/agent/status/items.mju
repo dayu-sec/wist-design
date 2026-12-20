@@ -88,11 +88,6 @@ struct AgentCollectionEntry {
   status: String
   plan_version: Int
   acknowledged_version: Int?
-  // 兼容字段：旧 agentd 的单一状态（ok / degraded / failed / unknown / paused）；
-  // null = 本机还没报过。新消费方以 collection_result 为准（D10）。
-  collection_status: String?
-  // 兼容字段：旧版人话说明；新模型用 collection_reasons。
-  collection_detail: String?
   // 前置条件：ready | blocked；null = 旧 agentd 没报。
   collection_prerequisites: String?
   // 执行结果：success | partial | failure | cancelled | pending；null = 旧 agentd。

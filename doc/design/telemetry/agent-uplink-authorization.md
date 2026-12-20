@@ -202,7 +202,7 @@ enabled  = （该 Agent 有生效工作）且（有上送目标）
 * **模型：已补齐并纳入检查** —— `entry PollAgentUplink` + `flow PollAgentUplinkFlow` + `actor Agentd can PollAgentUplink`，
   两侧用例 `ServeAgentUplinkGrant` / `ApplyUplinkGrant`（`impl-check` 35 用例 0 告警），
   并把 `Control.Agent.Work` 纳入 `WistGateway` 子系统的 `uses module` ⇒ `AgentUplinkGrant` 现在**真的进** `jumo-code diff`。
-  代价：该模块里有 5 项**没有 Rust 类型**的设计态事件/提案（`WorkGranted`/`WorkPaused`/`WorkResumed`/`WorkRevoked`、`WorkProposal`）
+  代价：该模块里有 4 项**没有 Rust 类型**的设计态事件/提案（`WorkGranted`/`WorkPaused`/`WorkResumed`/`WorkRevoked`）
   落在「模型有、代码无」里 —— 那是模型侧设计记录，不是待办。
   仍缺：`PollScanUplink` 这类动作（若将来引入）与**历史上未建模**的管理面端点（如「数据面上送地址」的
   `set/view_agent_uplink`）仍无模型承载 —— 后者已在 `impl/usecases.json` 里标成「手加端点」。

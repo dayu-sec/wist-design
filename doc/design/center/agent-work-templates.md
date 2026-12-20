@@ -34,7 +34,7 @@
 > 用单链继承逼着把“集合的并集”当“范式的父子”，结果就是 mac 侧用 `base`、linux 侧只能逐条复制
 > 清单（基线一改就静默漂移）。参照：旧版 `linux-data` 确实抄了 `linux-compute` 的 11 个单元。
 > 组合则各包独立版本化，模板只声明“选哪几块”；`MachineClass` 退化为**预设键**，不再是一个继承根。
-> 一台机器同时具备多种属性（既 K8s 又 DB）时，用「预设 + 单机 `WorkProposal` 叠加一个包」表达，
+> 一台机器同时具备多种属性（既 K8s 又 DB）时，用「预设 + 单机级工作覆盖一个包」表达，
 > 不必新增类别。
 
 ## 2. macOS 日常机 / 开发机
@@ -195,7 +195,7 @@ Linux 侧目前先开了 `linux-host-metrics` 一个面（指标周期采，不�
 | 3 用途判定 | 建议 | 机器类别 | `AgentClassification` |
 | 4 模板 | 机器类别 | 该类机器的标准组合（包） | `WorkTemplate.pack_refs` → `ContentPack.unit_refs` |
 | 5 裁剪 | 事实 × 单元的 `match` | 最终选中的单元 | `SelectionBasis` |
-| 6 审定 | 选中的单元 → spec | 生效内容 | `WorkGrant` + `AdminReviewWork` |
+| 6 审定 | 选中的单元 → spec | 生效内容 | `WorkGrant` + 重新授权 |
 
 - **第 5 步是“定制组合”真正发生的地方**：模板给“这类机器的标准”，`match` 按**这台机器的事实**
   做取舍。例：`LinuxData` 模板里的 `linux-db-service` 的 `match = installed:postgresql|mysql|redis|mongodb`，
@@ -205,7 +205,7 @@ Linux 侧目前先开了 `linux-host-metrics` 一个面（指标周期采，不�
   这是运维最常问的“为什么这台机器没采 X”。
 - **两种定制要分开**：
   - **模板级**（改这类机器的标准）→ 改 `WorkTemplate`，影响所有该类机器，走审定；
-  - **单机级**（这台多采/少采一个单元）→ `WorkProposal` + `AdminReviewWork`，只影响这一台。
+  - **单机级**（这台多采/少采一个单元）→ 重新授权该机工作（原 `WorkProposal` 提案链已删除），只影响这一台。
 - 图景的上限 = **目录 × 包 × 模板**：`K8s 节点 / GPU 训练机` **不必新增类别** —— 它们就是 Linux 机器，
   由 `linux-workload` 包 + 单元 `match`（`installed:slurm|kubelet`、`device:gpu`）按**事实**命中。
   真正没模板的是整块**平台**缺失（目录里没有 windows 单元）。

@@ -69,7 +69,7 @@
 > 名录/组合（`CollectionCatalog` / `ContentPack` / `WorkTemplate` / `MachineClass`）、能力与来源词汇
 > （`CapabilityReport` / `CollectionSourceKind`）、闸门与生命周期投影（`FamilyReadiness` /
 > `CollectionPreflightView` / `AgentLocalCollection` / `AgentCollectionEntry`）、审计与提案
-> （`SelectionBasis` / `WorkProposal`）、主机配置（`CustomLogSource`）、关键服务（`KeyService`）
+> （`SelectionBasis`，原 `WorkProposal` 已删除）、主机配置（`CustomLogSource`）、关键服务（`KeyService`）
 > 以及发现/调查/云采集/一次性动作都不属于这四个名词；命名纪律见分析稿 §2.5 / §4.3。
 >
 > **正交轴（D2 已采纳，2026-12-19）**：面/单元统一用七条轴描述，单一归属、值域闭集
@@ -131,11 +131,11 @@
 > 自定义日志配置的刷新记 `spec_origin`）；暂停/恢复/撤回不改写原始来源，优先级为
 > 人工 > `key_service` > `auto_baseline`；G1 授权/重新授权时持久化并可查询 `SelectionBasis`
 > （与 `ContentSet::expand` 同一份展开：模板/实例/事实/选中与排除及原因/权限并集/作用域主体）；
-> 配置 ≠ 授权；`auto_baseline` 默认保持开启（仅“无工作”或“全是自动开且未撤回过”时补基线包内模板覆盖且采集就绪的面；只重算 `auto_baseline` 且 active 的 spec；人工/关键服务/暂停/撤回不动，撤回不复活），加租户级网关开关 `auto_baseline_enabled`（默认 `true`，关闭只停新建自动授权与自动重算 spec，不撤回已有 `auto:baseline` 工作，不影响人工/关键服务授权）；`WorkProposal` 本期不接线，模型标 deprecated（`proposal_id` 可空字段保留一版恒空后删）。
+> 配置 ≠ 授权；`auto_baseline` 默认保持开启（仅“无工作”或“全是自动开且未撤回过”时补基线包内模板覆盖且采集就绪的面；只重算 `auto_baseline` 且 active 的 spec；人工/关键服务/暂停/撤回不动，撤回不复活），加租户级网关开关 `auto_baseline_enabled`（默认 `true`，关闭只停新建自动授权与自动重算 spec，不撤回已有 `auto:baseline` 工作，不影响人工/关键服务授权）；`WorkProposal` 本期不接线，模型与 `proposal_id` 字段已于 2026-12-20 删除。
 >
 > **采集结果与原因收口（D10 已采纳，2026-12-19）**：`AgentLocalCollection{prerequisites,
-> result, reasons, targets}` 为唯一运行时模型；旧 `status` / `detail` 仅作兼容派生（至少保留一个发布周期，
-> 全部消费方升级后删除；旧网关降级重发仅保留到旧网关淘汰并文档说明降级只有三态）；
+> result, reasons, targets}` 为唯一运行时模型；旧 `status` / `detail` 已删除（2026-12-20；旧报文反序列化兼容读取，
+> 旧网关降级重发仅保留到旧网关淘汰并由新字段动态派生 `status` / `detail`，文档说明降级只有三态）；
 > `unknown ≠ ok`、`no_targets ≠ failure`、软缺陷 `partial`、缺工具 `blocked/cancelled`，
 > 每 tick 全量重算。原因码收敛为 `wist-contracts` 单一 canonical 闭集（预检/选中排除/运行时同源，
 > 含 `collect_not_ready` / `agent_too_old` / `match_unsatisfied` / `fact_not_collected` /
@@ -149,8 +149,8 @@
 > `wist-software-kb` profile 的 `log_faces` / `metric_faces`）；形状与执行词汇（`ContentKind` /
 > `SourceKind` / `ExecutionShape` / `TargetMode` / `ImpactScope` / `Exploitability` /
 > `MATCH_KINDS` / `PRIVILEGES` / `LOG_SERVICES` / `EXPORTER_IDS` / 参数 schema / 能力与结果原因闭集）
-> 在 `wist-contracts` + 模型；采集脱敏规则放 `wist-agentd/collection/redaction-policy.toml`
-> （同引擎、独立评审，知识库只引用规则组）；前端 `FAMILY_GROUPS` 仅 UI 展示分组；
+> 在 `wist-contracts` + 模型；采集侧密钥禁采写死在 `wist-agentd/src/telemetry/secret_guard.rs`
+> （不读配置；通用脱敏在数据面，知识库只引用规则组）；前端 `FAMILY_GROUPS` 仅 UI 展示分组；
 > CI 新增 `check-collection-surfaces.sh` 做全轴对齐；过渡常量标注删除条件。
 >
 > **内网关注与流面拆分（D7 已采纳，2026-12-19）**：共用一套 `WatchFlow` 执行内核
@@ -170,17 +170,18 @@
 > （`shared` / `organization` / `individual`，即共有/组织/个人）与 `exploitability`
 > （`unusable` / `high_cost` / `low_cost`，即无法应用/高成本应用/低成本应用，危害递增）两维作为面/单元声明；
 > 混合内容取最严；3×3 映射策略档，保留/读取/脱敏由 `policy(content_kind, 两维, tenant)` 数据推导；
-> 策略档是派生值不另存；永不回传清单独立；采集侧脱敏策略单源化。调查/证据现有 6 档保持不变，
+> 策略档是派生值不另存；永不回传清单独立；采集侧密钥禁采硬编码在 agentd 代码内、通用脱敏在数据面。调查/证据现有 6 档保持不变，
 > 不本期一起改；仅提供粗粒度、单向的 `legacy_6 → 两维` 兼容映射（供跨域展示/检索，不替换证据服务保留/读取判定）。
 > **实现已落（D9 声明与校验，2026-12-19）**：`wist-contracts::sensitivity` 固定两维闭集、3×3
 > `derive_policy_tier` 与 `legacy_6` 单向映射；`wist-knowledge/sensitivity-policy.toml`
 > 随包按 `catalog_version` 生效并由网关装载校验（3×3 一致/单调/保留期只收紧/规则组闭集）；
-> `content_ops` 暴露派生 `policy_tier`（叠加租户策略档下限后仍只收紧）；采集侧脱敏分组与永不回传清单落
-> `wist-agentd/collection/redaction-policy.toml`（引用 investigation 规则 id）；租户运行时覆盖入口
+> `content_ops` 暴露派生 `policy_tier`（叠加租户策略档下限后仍只收紧）；租户运行时覆盖入口
 > `GET/PUT /api/v1/admin/collection/sensitivity-overrides/{content_kind}`（`min_tier` 下限，写操作留审计）。
-> **尚未接线（P6）**：策略表里的保留期 / 读取角色 / 脱敏组 / 允许落点目前只做声明与校验；
-> agentd 采集出口尚未加载执行 `collection/redaction-policy.toml`，`TelemetryRecord` 也未携带两维，
-> 数据面保留期映射属后续 P6（本期不宣称为运行时已生效）。
+> **实现已落（P6，2026-12-20）**：网关物化 `WorkSpec v3` 携带每单元有效 `sensitivity`（面两维 + 策略表参数 + 租户只收紧），
+> 旧 agent 按能力继续发 v2/v1；agentd 解析 v3 并随日志/指标/流产物携带来源与策略元数据（加性信封字段）；
+> 采集侧密钥禁采硬编码在 `wist-agentd/src/telemetry/secret_guard.rs`（不读配置文件）。
+> **尚未接线（数据面后续）**：策略表里的保留期 / 读取角色 / 通用脱敏组 / 允许落点仍只做声明与校验，
+> 数据面保留期与 sink 映射属后续 P6（本期不宣称为运行时已生效）。
 >
 > **实现已落（D6 存储，2026-12-19）**：`wist-contracts` `StandingWork` 增加 `grant_origin` / `spec_origin`
 > （存储/管理面保留；下发给 agentd 的 `WorkGrant.standing` 经 `serialize_standing_works_wire` 投影裁掉，线格式与旧版一致）；网关 migration `0054_standing_work_origin.sql` 回填旧数据并新增
