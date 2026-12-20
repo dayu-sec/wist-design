@@ -161,7 +161,7 @@
 > `command_kind=watch_flow`（`bounded_watch`，强制 TTL + `watch_flow_report`）。
 > 两者共享基础设施但分别有授权/生命周期/状态投影；规则预算分开或为限时观测预留；
 > 旧 `linux-watch-flow` 授权锁旧 `catalog_version` 兼容，新授权走 `InternalFlow`。
-> **实现已落（D7，2026-12-19）**：`wist-knowledge` 新增 `InternalFlow` 面（27 面 / 52 单元）
+> **实现已落（D7，2026-12-19）**：`wist-knowledge` 新增 `InternalFlow` 面（当时 27 面 / 52 单元；2026-12-20 采集面清理后 19 面 / 40 单元）
 > 与 `linux-internal-flow` 单元/独立 Feature 包 `linux-internal-flow`；`linux-flow` 移除旧单元；
 > agentd 规则预算拆分：总 BPF 16 = 常驻 12 + 限时预留 4；三个流单元的 `min_agentd_version`
 > 统一抬到 `0.71.0`（`collect_flows` 能力名从该版本起才有）。
@@ -726,7 +726,7 @@ wist-verify collect \
 
 **第 1 步：词表数据化（消掉网关发版）** —— ✅ 已完成（2026-10-18）
 
-- ✅ 知识库新增 `[[families]]` 词表块（`catalog.toml`，当时 18 个面 / 现 27 个面 + 中英文案 + 平台归属）；
+- ✅ 知识库新增 `[[families]]` 词表块（`catalog.toml`，当时 18 个面 / 现 19 个面 + 中英文案 + 平台归属）；
 - ✅ 网关装载时以词表替代 `FAMILIES`，平台归属改读词表 `platforms`（常量仅作旧包回落）；
 - ✅ 追加式校验（删除 / 改名 / 复用即拒，回滚除外）；
 - ✅ 模型与词表一致由测试钉住（`the_knowledge_vocabulary_matches_the_model`）。

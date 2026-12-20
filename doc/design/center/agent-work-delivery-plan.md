@@ -12,7 +12,7 @@
 | PauseAgent / UpgradeAgent 全线移除（模型 + 网关 + 前端 + `wist-control`） | `jumo verify` 10 passed；网关 `cargo test --lib` 110；`wist-control` 5；前端 build + 4 个契约测试 |
 | 帧协议：`RAW:` → `LOGRAW:`，包 `macos_agent` → `agent_uplink`，tag → `agent.log` / `agent.metrics` | `wpl-check sample` 6 字段 / 0 residue；`wpadm check` 4/4；agentd `cargo test` 307+2+45 |
 | 模型三块：`Agent.Work`（工作）/ `Agent.Content`（内容）/ `Agent.Purpose`（用途） | `Content owns 9`、`Purpose owns 5` |
-| 三份策展数据 | `wist-knowledge/catalog.toml`（52 单元 / 27 面）、`wist-knowledge/templates.toml`（3 模板）、`wist-knowledge/purpose-rules.toml`（43 规则） |
+| 三份策展数据 | `wist-knowledge/catalog.toml`（40 单元 / 19 面）、`wist-knowledge/templates.toml`（3 模板）、`wist-knowledge/purpose-rules.toml`（43 规则） |
 | 发现方向与周期策略 | `Discovery.Probe` 类型 + `wist-knowledge/aspect-policies.toml` 策展值；网关装载校验（七方向 / `[min,default,max]` / 基线不可关 / 平台闭集）并下发，agentd 应用后盖过内建默认周期。验证：`jumo verify` 0 error；`impl-check` 14 用例 0 warning；契约 24 / 网关 173 / agentd 338+2+45 全绿 |
 | 用途规则真机验证 | 用本机 906 个真实进程跑出 `MacDev`，置信度 90，依据可列（Xcode/mise/OrbStack） |
 | 事实摘要统一走数据面 + 落库 + 用途推断 | 摘要以 `OBSFACT:` 帧上报、网关订阅（内部明文端点 `POST /api/v1/ingest/agent-facts`）；控制面直报 `POST /api/v1/agent/facts` 已删；`agent_fact_summary` 覆盖式入库（网关自算 `content_digest` 幂等）；管理面 `GET /api/v1/admin/agents/{id}/purpose`。验证：`jumo verify` 10 passed（`AgentFactSummaryIngested`）；重启后数据面 `parse_stat`/`sink_stat` 全 success、库 revision 刷新 |
