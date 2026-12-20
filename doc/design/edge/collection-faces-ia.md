@@ -18,7 +18,7 @@
 |---|---|---|---|
 | **运行方式（form）** | 这个软件在这台机器上怎么跑起来的 | 主机进程 / systemd / 容器 / k8s | 不是授权对象 |
 | **载体面（runtime faces）** | 这个载体上通用采什么 | `HostMetrics`、`ContainerMetrics`、`ContainerWorkload`、系统/安全日志组 | 整机 / 每个容器 |
-| **服务面（service faces）** | 这个软件自身在干什么 | `DatabaseMetrics`、`DatabaseService`、`MessageQueueMetrics`、`NetworkService` | 每个服务实例 |
+| **服务面（service faces）** | 这个软件自身在干什么 | `DatabaseMetrics`、`DatabaseService`、`MessageQueueMetrics` | 每个服务实例 |
 
 为什么必须分开：同一个 PostgreSQL 容器**既是**关键服务（服务面 `DatabaseMetrics`），
 **也是一个容器**（载体面 `ContainerMetrics` + stdout 日志）。合成一层就会重复计数，
@@ -142,7 +142,7 @@ flowchart LR
 | 服务 | 类型 + 「内部资源」徽标；第二行版本 / 镜像 |
 | 位置 | 端点；内部资源显示容器名 |
 | 授权 | 实例级：`未表态` / `已授权（手动/默认）` / `已拒绝` |
-| 服务面 | `指标 DatabaseMetrics（未采）` / `日志 NetworkService（未就绪）` |
+| 服务面 | `指标 DatabaseMetrics（未采）` / `日志 DatabaseService（未就绪）` |
 | 载体面 | `容器: ContainerMetrics（在采）` 或 `主机: HostMetrics（在采）` |
 | 状态 | 仅异常阶段（疑似消失 / 待撤销 / 已撤销） |
 | 操作 | 允许 / 禁止 / 恢复默认（sticky） |
@@ -157,7 +157,7 @@ flowchart LR
 主机面   HostMetrics(在采)  系统日志组(5 面/在采)  ApplicationLog(已配 3 目录)
 容器面   wist-field-pg (ContainerMetrics 在采, stdout 日志 在采)
          wist-center    (ContainerMetrics 在采, stdout 日志 未开)
-服务面   postgres ×4 (DatabaseMetrics 待授权)   nginx (NetworkService 未就绪)
+服务面   postgres ×4 (DatabaseMetrics 待授权)   redis (DatabaseService 未就绪)
 ```
 
 每个面可展开看：授权来源、就绪度、实际下发的工作 id、最近错误。

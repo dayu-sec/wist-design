@@ -110,7 +110,7 @@
 > 服务类型 → 面以 `wist-software-kb` profile 的 `log_faces` / `metric_faces` 为目标态
 > （需先校准占位值）；删除前端 `SERVICE_FAMILIES` / `SERVICE_TYPE_FAMILY` 与网关
 > `family_for_service_type` 手写映射。`ApplicationLog` 的自定义目录是单元 `origin`（D8），
-> 不是 `scope` 新值。`ProcessMetrics` / `BackupJob` 的 `scope = host`（2026-12-19 确认）；容器级选择（2026-12-19 确认）：授权仍按 `agent × family` 一份（不拆每容器一条），可执行容器选择器放 `WorkSpec` 的 source 参数（容器名/标签/过滤器，由 `wist-contracts` 参数 schema 定义、agentd 执行），`SelectionBasis` 只持久化展开结果（选中/排除的容器标识与原因）作审计，不存执行参数；容器重建按容器名关联，容器消失不自动撤回授权（只在采集结果体现 `no_targets` / `partial`）。
+> 不是 `scope` 新值。`ProcessMetrics` 的 `scope = host`（2026-12-19 确认）；容器级选择（2026-12-19 确认）：授权仍按 `agent × family` 一份（不拆每容器一条），可执行容器选择器放 `WorkSpec` 的 source 参数（容器名/标签/过滤器，由 `wist-contracts` 参数 schema 定义、agentd 执行），`SelectionBasis` 只持久化展开结果（选中/排除的容器标识与原因）作审计，不存执行参数；容器重建按容器名关联，容器消失不自动撤回授权（只在采集结果体现 `no_targets` / `partial`）。
 >
 > **来源参数强类型（D5 已采纳，2026-12-19，方案 A）**：`WorkSpec` 显式新 schema 版本，
 > `units[].sources[]` 按来源 kind 强类型（kind-tagged；target 与参数在 v2 按 kind 拆分）；
@@ -308,14 +308,14 @@
 pub const FAMILIES: &[&str] = &[
     "LoginSession",
     // ...
-    "NetworkService",
+    "InternalFlow",
 ];
 
-const MACOS_ONLY_FAMILIES: &[&str] = &["PrivacyTcc", "GatekeeperQuarantine", "DevToolchain"];
+const MACOS_ONLY_FAMILIES: &[&str] = &[];
 const LINUX_ONLY_FAMILIES: &[&str] = &[
     "KernelSystem",
     // ...
-    "NetworkService",
+    "InternalFlow",
 ];
 ```
 
