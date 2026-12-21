@@ -19,7 +19,7 @@ region AgentUpgradeCreateCard {
   meta {
     label zh "新建升级计划"
     label en "Create Agent Upgrade Plan Card"
-    summary zh "创建一份升级草稿：升级参数（从**已录入的安装包里选一个**；目标版本可留空；可选「允许降级」）、升级节奏（截止/超时/阶段内并发）与灰度阶段（只选阶段数，agent 自动分配）。任务类型固定为 Agent 升级，**不在此选择**。创建后是草稿，批准才动手。"
+    summary zh "创建一份升级草稿：升级参数（从**已录入的安装包里选一个**；目标版本可留空；可选「允许降级」）、升级节奏（截止/超时/阶段内并发）与灰度阶段（先按主机当前版本收敛目标集合，再选阶段数，agent 自动分配）。任务类型固定为 Agent 升级，**不在此选择**。创建后是草稿，批准才动手。"
     tags "admin", "upgrade", "rollout", "plan", "form"
   }
 
@@ -70,13 +70,25 @@ region AgentUpgradePhaseConfig {
   meta {
     label zh "灰度阶段配置"
     label en "Upgrade Phase Config"
-    summary zh "只选阶段数（2 / 3 / 4 / 5）；每个阶段的 agent 由系统按「1 台 → 10% → 30% → 70% → 全量」的阶梯自动分配（切片互不重叠，一个 Agent 只升一次），运维**不填 agent_id**。"
+    summary zh "先按主机**当前运行版本**收敛目标集合（可选；默认全部在线主机，离线始终排除），再选阶段数（2 / 3 / 4 / 5）；每个阶段的 agent 由系统按「1 台 → 10% → 30% → 70% → 全量」的阶梯自动分配（切片互不重叠，一个 Agent 只升一次），运维**不填 agent_id**。"
     tags "admin", "upgrade", "rollout", "phase"
   }
 
   orientation vertical
+  contains AgentUpgradeHostVersionSelect
   contains AgentUpgradePhaseCountSelect { slot_field: phase_count }
   contains AgentUpgradeAssignmentPreview
+}
+
+region AgentUpgradeHostVersionSelect {
+  meta {
+    label zh "目标主机版本筛选"
+    label en "Target Host Version Filter"
+    summary zh "按主机当前运行的 agentd 版本选目标集合：「全部版本」或某个具体版本（chip 计数 = 该版本可升级的在线台数，版本从新到旧，未知最后）；只有一个版本时不渲染切换 chip，改为一句「全部在线主机运行 x.y.z」。用来只升旧版本主机，避免把已是最新版的机器再升一遍；升级提交的 target_ids 跟着筛选结果走。"
+    tags "admin", "upgrade", "target", "input"
+  }
+
+  orientation horizontal
 }
 
 region AgentUpgradePhaseCountSelect {
