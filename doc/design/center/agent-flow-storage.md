@@ -211,8 +211,13 @@ create index if not exists flow_window_tenant_time on flow_window (tenant_id, wi
 
 ### 5.3 保留
 
-- 默认 **30 天**（每客户可调，后续放 evidence 的客户配置）；
-- 作业：每天 `drop table flow_window_<date>`（分区名带日期，扫描 `pg_class` 即可，不需要计数）；
+- 配置 `[flow] retention_days`，默认 **30 天**（站点可覆盖，如小盘现场设 7 天）；
+  `retention_days = 7` 表示保留今天及之前 6 个 UTC 日；
+- 作业：启动时立即执行一次，之后每 `[flow] purge_interval_secs`（默认 3600 秒）扫描分区，
+  对日期 `<= today - retention_days` 的分区执行 `drop table`（`flow_window_pYYYYMMDD` /
+  `flow_nic_window_pYYYYMMDD` / `internal_flow_session_pYYYYMMDD`；分区名带日期，扫 `pg_inherits`
+  即可，不需要计数）；
+- 只删完整过期的历史分区，不碰当天与未来分区；删除失败只记日志，下一轮重试，不影响写入；
 - 不做行级 delete、不做 `vacuum` 调优以外的动作。
 
 ## 6. 幂等与重放
