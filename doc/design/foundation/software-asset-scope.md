@@ -29,7 +29,7 @@
 | **全量包清单**（`dpkg -l`） | **不采** | 一台机 500–2500 条；没跑的软件不是运行资产；还会撑爆摘要通道（≈ 80 KB/轮/机） |
 | **按 exe 反查包**（`dpkg -S <path>`） | **采** | 不遍历全集，只为运行中的进程取得「声称的包名+版本」，用于交叉验证 |
 | **二进制指纹**（sha256） | **采**，但**只对候选集** | 候选集实测 713 个可执行里只有 29 个（4%）；不扫全盘 |
-| 共享库（openssl / libc / zlib） | **不覆盖** | 它们不是“产品”；但这是**已知盲区**，`openssl` 单包就有 266 条 advisory |
+| 共享库（openssl / libc / zlib） | **按白名单采**（Linux，2026-12-22 修订） | 原决策“不覆盖”是已知盲区（`openssl` 单包就有 266 条 advisory）；现由 agentd `package` 面以 `kind=library` 上报安全相关共享库（档 1+2，`ldconfig -p` + `/proc/*/maps`），glibc 一族与 macOS/Windows 暂不覆盖；口径见 `wist-agentd/docs/design/platform-collection-capabilities.md` §2.1 与 `wist-agentd/docs/design/security-shared-library-collection.md` |
 | 自研 / 私有软件的身份 | **不处理** | 不识别、不导出、不猜；客户可声明私有路径 |
 | 装了但没跑 | **不进图谱** | 属取证；但“升级后没重启”会导致当前跑的版本低于磁盘版本，模型里两个都记 |
 
