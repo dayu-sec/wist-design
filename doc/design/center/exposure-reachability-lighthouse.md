@@ -236,3 +236,32 @@ wist-center ◀──(节点认证，出站拉取)── wist-lighthouse   ① �
    旧 Atlas 收到 exposure 帧会因未知 topic 判 permanent 进 rescue，不阻断其它帧）。
 6. **失败与未知**：扫描不可用 / 未执行灯塔回连时仍发扩展事实（`listeners` / `reachability` 如实为空，
    `threat_level` 按声明），不得用“空列表”暗示“未暴露”；看板只陈述“上次调查看到了什么”。
+
+## 15. 修订（2026-12-27）：agent 身份证书链与共享灯塔信任锚（A 方案）
+
+> 解决「许可租户是中心客户 ID，而网关 agent 证书 URI SAN 的 tenant 段固定是网关侧 `tenant-default`」造成的
+> `identity_mismatch`；同时给共享互联网灯塔一个全客户通用的信任锚。
+
+1. **PKI 层级**：`中心 CA-G → 网关 agent CA（center-signed 中间 CA）→ agent 客户端证书`。
+   - 网关本地保留自己的 agent CA 私钥并继续离线签 agent 叶子证书；中心在网关接入后用 CA-G 给这张
+     agent CA 公钥签一张中间证书：`CA:TRUE, pathLen:0`、`keyCertSign/cRLSign`、**保留 CSR 的 subject**
+     （存量 leaf 的 issuer DN 对得上）、`URI SAN = wist://gateway/<gateway_id>`。
+   - 接口：`POST /api/v1/gateway/agent-ca`（网关 mTLS；体 `{csr_pem}`，回
+     `{gateway_id, certificate_pem, not_before, not_after, root_certificate_pem}`）。
+   - stack 侧 `init-gateway.sh` 生成 `identity/gateway/public/agent-ca.csr.pem`；gwlinkd 周期性送签并
+     落 `identity/gateway/public/agent-ca.center.pem`（缺失/临近过期时自动续签）。
+   - 网关签发 agent 证书时把 `leaf + 中间 CA` 一起放入 `certificate` 字段（agentd 存整段 PEM、
+     mTLS 出示时自动带整条链）；旧叶子证书仍可被自签 agent CA 锚验证（过渡期兼容）。
+2. **许可绑定网关**：中心入队灯塔任务时带上 `gateway_id`（目标 agent 所属网关，中心本来就有）；
+   灯塔许可队列 JSON 新增 `gateway_id` 字段（`light-ctrl` 先升级以容忍/读取，再升 center）。
+3. **灯塔校验**：
+   - 共享互联网灯塔只信**中心 CA-G 根**一把锚（配置 `identity.gateway_agent_ca_root_path`；现场把
+     中心 `identity/center/gateway-client-ca.pem` 放到 `identity/light/gateway-client-ca.pem`）；
+     客户端须带完整证书链；灯塔从中间 CA 的 `wist://gateway/<id>` SAN 取 `gateway_id`，要求等于许可
+     `gateway_id`，叶证书 `env/agent_id` 仍要一致。证书里 `tenant-default` 不再参与判断。
+   - 办公灯塔（`kind=internal`）：单租户部署，入站 mTLS 已按本栈唯一 agent CA 验链；过渡期旧叶子
+     （无中间证书）仍放行，按 env/agent 核对；带链时同样核对 `gateway_id`。
+   - 旧许可（无 `gateway_id`）：`internal` 不做 tenant 字符串比对（证书 tenant 恒为 `tenant-default`，
+     许可 tenant 是中心客户 ID）；`internet` 仍要求一致。
+4. **过渡**：已签发且未到续期窗的 agent 证书只含 leaf；agentd 在续期（≤7 天一次）时拿到带链的
+   `certificate`，之后共享灯塔才可验其链。共享灯塔上线前先将网关升级到带 A 方案支持的版本。
