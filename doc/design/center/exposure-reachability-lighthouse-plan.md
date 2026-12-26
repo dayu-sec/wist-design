@@ -83,6 +83,7 @@
    - 已完成 dev 负向端到端：管理面无/错令牌 401、带 `probe` 422、错 token / 跨 agent / 跨租户 / 跨灯塔 403/404、空端口 400 且任务可继续认领、超大请求体 413、端口 >100 截断、过期 / 撤销 409、旧预置 `targets` 许可 ingest 拒收、单灯不可达该 vantage `unknown` 而他灯正常。
    - 剩余：各仓版本号与发布顺序；Windows 实机验证（见 `wist-agentd` issue）；「未配置灯塔 / 0 端口 / 扫描不完整」栈级演练待补（后者有单测）。
 9. ✅ **路径绑定验证（binding，P0）**：agentd 从 `[light].binding_port_candidates`（默认 `[443, 80, 8443, 8080]`，空 = 关闭）挑空闲且不在发现端口的端口临时监听（一次调查共用一个端口 + 一次性 nonce，短 TTL / 连接数上限，claim 结束关闭）；claim 带 `binding{port, nonce}`；灯塔从认证会话观测到的源 IP 连该端口做 HMAC 挑战应答，结果写 `ProbeResult.binding{port, outcome}`；报告 `exposure.reachability` 标 `egress_attribution`（`direct_interface` / `verified_path` / `reachable_but_unauthenticated` / `egress_only`）。dev 两灯塔实测 `verified`（18443）。发布顺序：先 light-ctrl 再 agentd。
+10. ✅ **主机 / 网络暴露分层与网关暴露等级（2026-12-26）**：主设计 §13。网关 `[exposure] network_level`（0 internet / 1 office / 2 restricted / 3 isolated，越界拒启）在发起 `exposure` 调查时注入 `network_exposure_level`（调用方不可自报）；agentd 在每条 `exposure.reachability` 上写 `network_exposure_level` 与声明映射的 `threat_level`（high / medium / low / none / unknown），`exposure.listeners` 不变；资产风险汇总 / join 由另外系统实现。dev 实测：网关配 `network_level = 1` → 两条 `exposure.reachability` 均 `threat_level = medium`；还原未配置 → `threat_level = unknown`。
 
 ## 9. 验收
 
@@ -96,3 +97,4 @@
 - 吊销 agent / 撤销任务：过期后不可再关联，不产生新结果。
 - 共享互联网灯塔多租户：A 客户的许可不会出现在 B 客户 / 别家 agent 的关联中。
 - 出口 IP 归属：每条 `exposure.reachability` 带 `egress_attribution`；`egress_only` 不得直接说成「主机 X 的端口暴露」；`verified_path` 只证明验证端口，不自动推出发现端口的映射。
+- 网关暴露等级：网关 `[exposure] network_level` 配 `0..=3` 时，`exposure.reachability` 上的 `network_exposure_level` / `threat_level` / `detail` 人话符合声明映射（`0→high`、`1→medium`、`2→low`、`3→none`）；未配置时 `threat_level = unknown`；`exposure.listeners` 不带该字段；调用方请求体不能自报等级（未知字段 422）。

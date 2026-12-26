@@ -186,3 +186,28 @@ wist-center ◀──(节点认证，出站拉取)── wist-lighthouse   ① �
 5. **安全**：临时监听短 TTL、最多 8 条连接、单连接 2s 超时、challenge 有界（≤200 字节）、只做 HMAC 应答不做 HTTP/其它协议；只连认证会话观测到的 A；nonce 经 mTLS 下发，避免 A 上别的服务/扫描器假阳性。80/443 会立即被公网扫描打到，客户可用 `[light].binding_port_candidates = []` 关闭或改候选。
 6. **发布顺序**：先升级 light-ctrl（`ClaimRequest` 新增可选 `binding`），再升级 agentd（新 agentd 带 `binding` 遇旧 light-ctrl 会因 `deny_unknown_fields` 被 400）；center / gateway 无接口变化。
 7. **优先级**：这是暴露面确定的 P0；归属未验证（`egress_only`）时不得把端口可达性直接说成「主机 X 的端口暴露」，需结合本机地址与客户拓扑确认。
+
+## 13. 修订（2026-12-26）：主机暴露 / 网络暴露分层与网关暴露等级
+
+> 本修订把暴露面拆成**主机暴露**与**网络暴露**两个层次，并让网络暴露带上网关声明的威胁等级；资产风险汇总（主机监听 × 等级 × 实测的 join）由另外的系统实现，本仓库只产出事实与声明。
+
+1. **两个层次**：
+   - **主机暴露**（`exposure.listeners`）：本机监听套接字 / 端口事实（谁在听、绑定地址、属主），不依赖外部观测。
+   - **网络暴露**（`exposure.reachability`）：灯塔 vantage 从外部 / 办公网回连实测的逐端口结果（`reachable` / `refused` / `timeout` / `unknown`）+ `egress_attribution`（§12），描述「网络侧看不看得见、连得上不上」。
+   - 两者在报告中是独立的 finding 节，不做跨节的「危险度」判定（`judged` 仍为 `false`）。
+2. **网关声明网络暴露等级**：网关配置 `[exposure] network_level`（`wist-gateway.toml`，启动校验只接受 `0..=3`，越界拒启）：
+   - `0` = 互联网暴露（internet）
+   - `1` = 办公网暴露（office）
+   - `2` = 受限内网 / 管理网白名单（restricted）
+   - `3` = 隔离 / 无入向（isolated）
+   - 未配置 = `unknown`（不猜、不默认）。
+3. **注入与不可自报**：网关在发起 `exposure` 调查时把 `network_exposure_level` 注入窄参数（仅 `exposure`，其他题目不带）；调用方（管理面 / 开放面）请求体不接受该字段——`LaunchInvestigationRequest` 为 `deny_unknown_fields`，等级只能来自部署方网关配置。同一 `command_id` 的幂等比较含注入后的参数。
+4. **报告威胁等级**：agentd 解析 `network_exposure_level`（宽容：`0..=3` 取，其余忽略）后，在每条 `exposure.reachability` finding 上写：
+   - `network_exposure_level`：声明的等级数字（未配置时不出现该字段）；
+   - `threat_level`：`0→high`、`1→medium`、`2→low`、`3→none`、未配置→`unknown`；
+   - `detail` 末尾追加人话「网络暴露等级 Lx（zone，网关声明）；威胁等级 <threat>」（未配置为「未配置（unknown，网关声明）；威胁等级 unknown」）。
+   - 这是**声明映射**，不是实测危险判定：`judged` 仍为 `false`；未发现端口 / 扫描不可用 / 灯塔不可达的 `unknown` 节同样带该标签（不因失败而暗示安全）。
+   - `exposure.listeners`（主机暴露）不挂该标签，旧报告形状不变。
+5. **脱敏策略**：`investigation/redaction-policy.toml` 的 `finding_keys` 允许 `threat_level` 与 `network_exposure_level`。
+6. **不在本仓库**：资产风险汇总 / 主机监听 × 网络等级 × 实测结果的 join 与资产危险分级由另外的系统实现；本设计只保证这两个事实在同一份调查报告中可读、可关联（同 agent、同时间、同端口）。
+7. **发布顺序**：gateway 与 agentd 可各自先上——新 gateway 注入的 `network_exposure_level` 被旧 agentd 当未知参数宽容忽略；新 agentd 在未注入时标 `unknown`；light-ctrl / center / gwlinkd 无接口变化。
