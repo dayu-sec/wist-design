@@ -27,7 +27,7 @@ variant InvestigationSurface {
   // 协议值是 `telemetry-health`（带连字符）——它是面 id，不是节前缀；节前缀是 `telemetry.`。
   TelemetryHealth
 
-  // Linux（仅）：WeakPasswords 弱口令（用随知识库下发的弱口令字典核对本机账号口令；只在本机比对）。
+  // Linux（仅）：WeakPasswords 弱口令（用随独立弱口令字典库下发的弱口令字典核对本机账号口令；只在本机比对）。
   // 协议值是 `weak-passwords`（带连字符）；节前缀是 `weak-passwords.`。
   WeakPasswords
 }
