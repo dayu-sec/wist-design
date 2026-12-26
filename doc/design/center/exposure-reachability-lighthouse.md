@@ -170,3 +170,19 @@ wist-center ◀──(节点认证，出站拉取)── wist-lighthouse   ① �
 5. **安全边界**：agentd 不能改许可（主体 / 上限 / 有效期 / 取件号），不能指定第三方目标 IP、协议或模式，不能向灯塔取任务；只能提交本机发现到的端口。灯塔因此不会成为任意目标 / 任意端口的扫描器，只对认证 agent 自身源 IP 的发现端口做 TCP 握手（短 TTL、限流配额、上限截断）。补充约束：认领请求体上限 8KB、端口输入先截断到 100 再处理，限流先于存储访问；灯塔地址默认只接受 `https://`（明文 `http://` 仅在显式开发开关 `[light].allow_insecure_http = true` 时放行，中心注册与 agentd 认领两侧各自校验）；监听扫描不完整（套接字表部分不可读 / 解析失败，或 macOS 非 root）时 `exposure.listeners` 为 `unknown`，不认领灯塔、结果记 `unknown`（不低估暴露）。
 6. **可观测性**：中心授权列表表达授权范围（主体 / 灯塔 / Agent / 状态 / 时间），端口为空时展示「由调查发现」；实际发现端口与逐端口结果在 agentd 调查报告 `exposure.reachability` 和灯塔探测记录中。
 7. **发布顺序**：先升级 light-ctrl（接受可选 `ports`、拒绝带预置 `targets` 的许可），再升级中心 / agentd。旧 agentd 依赖许可预置 `targets`，会因许可 target 为空认领失败，因此 agentd 需与 light-ctrl 同步升级；新 agentd 遇旧 light-ctrl 会因 `ports` 未知字段被拒（`deny_unknown_fields`）。
+
+## 12. 修订（2026-12-26）：路径绑定验证（binding，P0）
+
+> 本修订补 §11 的归属缺口：灯塔观测到的源 IP `A` 可能属于 NAT / 代理 / 负载均衡，**不等于** agentd 主机；端口可达性结果必须带「A 与 agentd 自身关系」的归属状态。
+
+1. **问题**：现状只能证明「认证身份 X 的会话从 A 连到灯塔」，不能证明「连 `A:port` 会到达 X」。NAT / 反代 / 多出口 / CGNAT 下，`reachable` 可能是 A 上的另一个服务（假阳性），也可能因端口转换或 hairpin 不可达（假阴性）。
+2. **机制**：agentd 在认领前从候选端口里挑一个「未占用且不在发现端口里」的端口临时监听（默认优先级 `[443, 80, 8443, 8080]`，`[light].binding_port_candidates` 可改；空 = 关闭；容器非 root 会自动跳过不可绑的低端口并落到 `8443/8080`，需要 `<1024` 时用 root 或 `CAP_NET_BIND_SERVICE`）；生成一次性 nonce（16 字节随机，32 位 hex）随 claim 请求（mTLS）发 `binding: {port, nonce}`；灯塔从认证会话观测到的同一个 A 连 `A:port`，发送 challenge，agentd 回 `OK HMAC-SHA256(nonce, challenge)`；灯塔比对并写入 `ProbeResult.binding: {port, outcome}`。一次调查所有灯塔共用同一个临时监听与 nonce，调查结束即关闭。
+3. **结果与归属**：`BindingOutcome = verified | unauthenticated | unreachable | timeout | unsupported`。agentd 报告 `exposure.reachability` 标 `egress_attribution`：
+   - `direct_interface`：A 在本机上报地址集合内；
+   - `verified_path`：binding `verified`（只证明该验证端口上的 A→agentd 路径）；
+   - `reachable_but_unauthenticated`：验证端口 TCP 通但不是 agentd（A 上是别的服务）；
+   - `egress_only`：只有出站观测，未验证归属（未执行 / 连不上 / 超时均属此，不得当作「不是 X」）。
+4. **边界**：`verified_path` 只覆盖验证端口，不能推出发现端口 P 的映射（端口转换 / 按端口转发未知）；因此报告仍保留同端口假设与 `terminated_at_host=unconfirmed` 提示。验证失败是「不可判定」，不是「未暴露」。
+5. **安全**：临时监听短 TTL、最多 8 条连接、单连接 2s 超时、challenge 有界（≤200 字节）、只做 HMAC 应答不做 HTTP/其它协议；只连认证会话观测到的 A；nonce 经 mTLS 下发，避免 A 上别的服务/扫描器假阳性。80/443 会立即被公网扫描打到，客户可用 `[light].binding_port_candidates = []` 关闭或改候选。
+6. **发布顺序**：先升级 light-ctrl（`ClaimRequest` 新增可选 `binding`），再升级 agentd（新 agentd 带 `binding` 遇旧 light-ctrl 会因 `deny_unknown_fields` 被 400）；center / gateway 无接口变化。
+7. **优先级**：这是暴露面确定的 P0；归属未验证（`egress_only`）时不得把端口可达性直接说成「主机 X 的端口暴露」，需结合本机地址与客户拓扑确认。

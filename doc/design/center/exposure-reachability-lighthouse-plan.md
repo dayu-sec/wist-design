@@ -82,6 +82,7 @@
    - 已完成 dev 端到端正向联调：中心签发两灯许可 → 两灯拉取 → agentd 本地发现 16 个端口并提交 → 两灯 claim → 报告含两条 `exposure.reachability`（`internal-X4` / `internet`，端口为发现集合）；错误 token 认领被 403 拒绝。
    - 已完成 dev 负向端到端：管理面无/错令牌 401、带 `probe` 422、错 token / 跨 agent / 跨租户 / 跨灯塔 403/404、空端口 400 且任务可继续认领、超大请求体 413、端口 >100 截断、过期 / 撤销 409、旧预置 `targets` 许可 ingest 拒收、单灯不可达该 vantage `unknown` 而他灯正常。
    - 剩余：各仓版本号与发布顺序；Windows 实机验证（见 `wist-agentd` issue）；「未配置灯塔 / 0 端口 / 扫描不完整」栈级演练待补（后者有单测）。
+9. ✅ **路径绑定验证（binding，P0）**：agentd 从 `[light].binding_port_candidates`（默认 `[443, 80, 8443, 8080]`，空 = 关闭）挑空闲且不在发现端口的端口临时监听（一次调查共用一个端口 + 一次性 nonce，短 TTL / 连接数上限，claim 结束关闭）；claim 带 `binding{port, nonce}`；灯塔从认证会话观测到的源 IP 连该端口做 HMAC 挑战应答，结果写 `ProbeResult.binding{port, outcome}`；报告 `exposure.reachability` 标 `egress_attribution`（`direct_interface` / `verified_path` / `reachable_but_unauthenticated` / `egress_only`）。dev 两灯塔实测 `verified`（18443）。发布顺序：先 light-ctrl 再 agentd。
 
 ## 9. 验收
 
@@ -94,3 +95,4 @@
 - 某台灯塔不可达 / 未配置：该 vantage 标 `unknown`，其它部分正常完成。
 - 吊销 agent / 撤销任务：过期后不可再关联，不产生新结果。
 - 共享互联网灯塔多租户：A 客户的许可不会出现在 B 客户 / 别家 agent 的关联中。
+- 出口 IP 归属：每条 `exposure.reachability` 带 `egress_attribution`；`egress_only` 不得直接说成「主机 X 的端口暴露」；`verified_path` 只证明验证端口，不自动推出发现端口的映射。
