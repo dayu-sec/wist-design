@@ -16,6 +16,9 @@
 - [`architecture.md`](architecture.md)：环境内三进程模型和控制链路
 - [`action-dsl.md`](../execution/action-dsl.md)：动作 DSL、执行 IR、opcode 白名单和审批绑定
 - [`control-plane.md`](../center/control-plane.md)：请求、审批、编译、下发、执行、审计状态机
+- [`crypto-algorithm-migration.md`](crypto-algorithm-migration.md)：P-256 / Curve25519 / EdDSA 迁移评估与依赖支持矩阵
+- [`crypto-algorithm-verification.md`](crypto-algorithm-verification.md)：迁移评估的实测记录（证书、TLS 组、PoC、外部依赖）
+- [`crypto-security-upgrade-plan.md`](crypto-security-upgrade-plan.md)：分阶段安全升级计划（WBS、门禁、回滚、风险）
 
 ---
 

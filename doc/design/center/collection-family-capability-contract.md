@@ -205,6 +205,10 @@
 > `SelectionBasis.selected_unit_origins` 记录每个选中单元的 `curated` / `host_config`（旧快照缺省为空）；
 > 预检视图已展示宿主配置单元（带 `origin`）；`ApplicationLog` 数据面由专属 `application_log` WPL/OML
 > 与 `log_application` sink 接住并保留 `family` / `unit` / `agent`。
+> **实现已落（P1 契约，2026-12-20，contracts 0.23.1）**：`TelemetryRecord` / `DataFrame` 提供
+> `validate_origin()` / `has_origin()` 与 `effective_sensitivity()`（缺省 `(organization, high_cost)` → `restricted`，
+> 脱敏组由数据面按策略表查）；agentd 日志 / 导出器写入前强制非空 `family` / `unit`，
+> agent 自观测记账指标与限时观测等非采集通道豁免。
 >
 > **边界与独立通道（D12 已采纳，2026-12-19）**：发现（`DSNAP` / `DiscoveryAspect`）、调查
 > （`InvestigationTopic` / `IVSREP`）、云资产采集（`wist-harvest` / `HarvestWork`）与一次性动作

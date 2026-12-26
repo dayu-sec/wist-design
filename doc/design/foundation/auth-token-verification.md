@@ -384,6 +384,10 @@ C: 生成 token → 存摘要 → 推 register → 等 X 的 200 → 才返回�
 规则：
 
 - **`resources` 为空集合 = 无权限**，不是"全部"。空集合写成 `[]`，不允许"省略即全量"。
+  
+  > 例外（已落地）：`wist-center` 开放面自 0.42 起**不做对象级裁剪** —— 带 `api` 角色即全量，
+  > `resources` 仍可签发但不参与判定。口径以 [center/open-investigation-api.md](../center/open-investigation-api.md) §1 为准。
+  > 模块自己的 X 要不要裁剪，仍按本节默认规则（fail-closed）。
 - **角色名是 X 的词汇表**，不是 C 的。C 提议一个 X 不认识的 `security:contain`，X 丢掉并回告。
 - **改范围 = 换新凭据**（D10）。不允许 `PATCH /credentials/{id}` 改 roles。
 

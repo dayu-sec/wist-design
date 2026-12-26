@@ -44,6 +44,8 @@ to_id() {
   case "$1" in
     # 面 id 带连字符（`telemetry-health`），而它的节前缀是 `telemetry.`。
     TelemetryHealth) printf 'telemetry-health\n'; return ;;
+    # 面 id 带连字符（`weak-passwords`）；节前缀也是 `weak-passwords.`。
+    WeakPasswords) printf 'weak-passwords\n'; return ;;
   esac
   printf '%s' "$1" | sed -E 's/([a-z0-9])([A-Z])/\1_\2/g' | tr '[:upper:]' '[:lower:]'
   printf '\n'

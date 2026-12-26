@@ -10,7 +10,7 @@ variant InvestigationSurface {
   meta {
     label zh "调查面"
     label en "Investigation Surface"
-    summary zh "可执行的一次性调查题目（闭集）：磁盘、负载、账号与授权、持久化、暴露面、遥测健康、登录历史。面描述**要问清什么**（问题），不是数据源（从哪读）；只增不改名，语义变了就出新面。"
+    summary zh "可执行的一次性调查题目（闭集）：磁盘、负载、账号与授权、持久化、暴露面、遥测健康、登录历史、弱口令。面描述**要问清什么**（问题），不是数据源（从哪读）；只增不改名，语义变了就出新面。"
     tags "control", "agentd", "investigation"
   }
 
@@ -26,6 +26,10 @@ variant InvestigationSurface {
   // Linux + macOS：TelemetryHealth 遥测健康（我们瞎了多久：源还在产出吗、积压送得出去吗）。
   // 协议值是 `telemetry-health`（带连字符）——它是面 id，不是节前缀；节前缀是 `telemetry.`。
   TelemetryHealth
+
+  // Linux（仅）：WeakPasswords 弱口令（用随知识库下发的弱口令字典核对本机账号口令；只在本机比对）。
+  // 协议值是 `weak-passwords`（带连字符）；节前缀是 `weak-passwords.`。
+  WeakPasswords
 }
 
 // ── 节的闭集 ────────────────────────────────────────────────────────
@@ -66,6 +70,10 @@ variant InvestigationSection {
   // telemetry-health：每个配置输入的最近提交与可读性 | spool 积压（到上限会 pause）|
   // 采集闸门（输出是否关闭、全局 seq 高水位多久没动）。
   TelemetrySources TelemetryBacklog TelemetryPipeline
+
+  // weak-passwords：每个可登录账号的弱口令判定（只给 weak / not-weak / ... 与字典序号）|
+  // 字典来源与 sha256（= 版本）| 比对预算与算法分布。
+  WeakPasswordsAccounts WeakPasswordsDictionary WeakPasswordsScan
 }
 
 // ── 元数据的闭集 ────────────────────────────────────────────────────

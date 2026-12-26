@@ -60,6 +60,7 @@
 | 分组 | id | 一句话问题 | 平台 | 特权 | 成本 | 敏感度 | 档位 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 身份与权限 | `accounts` | 谁能在本机登录、谁能提权 | 两平台 | root 必需 | ms | identities | P0 |
+| 身份与权限 | `weak-passwords` | 哪些可登录账号的口令命中常见弱口令字典 | Linux | root 必需 | 秒~分 | secret-metadata | P0 |
 | 身份与权限 | `logins` | 谁从哪登录过、失败过，现在还在不在 | Linux | root 更完整（btmp） | ms | identities | P0 |
 | 身份与权限 | `privilege` | 本地提权面：SUID / capabilities / PATH | 两平台 | 部分 | seconds | paths | P1 |
 | 持久化 | `persistence` | 重启后还有什么会自己跑起来 | 两平台 | root 更完整 | ms | paths | P0 |
@@ -92,6 +93,22 @@
 | `finding.coverage` + `report.limits` | 读不到的清单（`/etc/shadow`、`sudoers` 等）与“以 root 重跑”的提示 | 该节 → `unknown` |
 
 非 root 跑这一题时，`passwords` / `sudoers` 整节是 `unknown`，不是 `ok`——见 §4.1。
+
+**`weak-passwords`** —— 与 `accounts` 分开的一题：弱口令核对是 CPU 密集型（`$6$` 每条候选 5000 轮）、
+依赖字典、有预算，且命中结果更敏感（命中 ≈ 可直接登录）。
+
+| 节 | 证据 | 判定 |
+| --- | --- | --- |
+| `weak-passwords.dictionary` | 字典来源（`gateway` / `cache`）、sha256（= 版本）、条目数、大小 | 可用 OK；不可用 WARN |
+| `weak-passwords.accounts` | 每个可登录账号：`weak` / `not-weak` / `empty` / `locked` / `no-record` / `unsupported_hash` / `not_checked` | 命中或空口令 FAIL；未完成核对 WARN |
+| `weak-passwords.scan` | 比对候选数、耗时、预算截断、哈希算法分布 | 被 `max_seconds` 截断 WARN |
+
+字典来自**独立字典库** `wist-weak-passwords`（不随 `wist-knowledge` 发布）：中心发布组件后用
+`push-weak-password-dictionary` 计划经 gwlinkd 环回交付网关（`POST /api/v1/gateway/weak-password-dictionary`）；
+agentd 在调查启动时向网关 `POST /api/v1/agent/weak-password-dictionary:poll` 查最新 sha256，
+有新版才拉正文并缓存到 `<state_dir>/weak-passwords/`，网关不可达/旧网关 404 时回退本地缓存。
+字典只在**本机**与 `/etc/shadow` 哈希比对，**永不回传**哈希、字典正文或命中口令；首版支持
+`$1$` / `$5$` / `$6$`，`$y$`(yescrypt) / bcrypt / argon2 标 `unsupported_hash`（不能当作“未命中=强”）。
 
 **`logins`** —— 只看本机记账文件，不读 `auth.log` / `secure` 正文，不 exec `last` / `lastb` / `who`。
 

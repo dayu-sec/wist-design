@@ -323,8 +323,8 @@ L3 的 roots **不进 `agentd.toml`**。理由：那是一个 root 可写的本�
 生效 roots = **知识库值 ∩ `allowed_source_roots`**（在网关算好再下发，见 §6.1.1）。
 任何**单独一层**都不能把它放宽：知识库要发新签名包，网关要改部署配置。
 
-`[discovery] source_resolve = true|false` 仍是本机总闸（默认 **true**：只读 `/proc`、常数成本）；
-关掉时连解析带搜索一起停。
+`[discovery] source_resolve` 已删除（2026-12 起发现开关全部废弃）：本机解析恒开
+（只读 `/proc`、常数成本），没有「关掉就停」这个选项。搜索范围仍由上面两层决定。
 
 ### 5.5 L3 受限搜索（默认关）
 
@@ -650,7 +650,8 @@ if sources.is_empty() {
    L3 的策略拉取同理 —— 404 等同「不支持搜索」，行为与 L2b 一致。
 
 **回滚**：知识库回退到旧包即可恢复「路径门」行为；网关新字段是**可选**的，
-老目录在网关侧照常工作。agentd 的解析可以先关（`source_resolve = false`）。
+老目录在网关侧照常工作。agentd 的解析现在恒开（`source_resolve` 已废弃），
+需要停掉解析时只能停整个 agentd 的 `[control_plane]`（即不接入中心）。
 
 ## 10. 观测
 
@@ -683,7 +684,7 @@ if sources.is_empty() {
 |---|---|---|---|
 | **L0** | 文案诚实化（§6.7） | 页面不再说「本机没有」，改说「标准位置没有」 | 纯文案 |
 | **L1** | 人工覆盖（§6.2，**仅 API**，不碰 agentd） | 客户机日志在 `/data/pg` 时，用 `PUT …/log-sources/{service}` 指定后能授权并采到；roots 外的目录被 400 拒绝 | 删覆盖即回落 |
-| **L2a** | agentd 解析只做 `cmdline_datadir` + `env_datadir` | PostgreSQL 用 `-D /data/pg/data` 启动的机器，预检显示「可授权（来源：cmdline）」并采到；**两实例（5432/5433）各自采到各自目录** | 关 `source_resolve` |
+| **L2a** | agentd 解析只做 `cmdline_datadir` + `env_datadir` | PostgreSQL 用 `-D /data/pg/data` 启动的机器，预检显示「可授权（来源：cmdline）」并采到；**两实例（5432/5433）各自采到各自目录** | 停整个 agentd（解析已无单独开关） |
 | **L2b** | 扩到 `open_fd` / `config_file` / `cwd`；目录切 `port:` + `from_dir` | 四条规则各自有夹具机的验收 | 同 L2a |
 | **L3** | 受限搜索（默认关；roots 由知识库 ∩ 网关下发，本机无配置） | 只有「进程证据全无」时才可能命中，且限时 2s；拿不到策略 = 不搜 | 删知识库 `search_roots` / 网关 roots 不包含它 |
 
@@ -713,7 +714,7 @@ L3 受限搜索（`search_hit`）✅ —— 只在进程证据一条候选都落
 - **交集而不是拒绝**：知识库 roots 超出 `allowed_source_roots` 的条目**裁掉并告警**
   （§6.1.1 / §8.5）—— 不同客户部署的 allowed roots 不同，一个越界条目不该整包拒载。
 - **agentd 不留配置**：`[discovery] source_search_roots` 已删除。主机侧无法放宽搜索范围，
-  也不需逐台改配置（真实反馈：操作困难）。唯一的本机开关是 `source_resolve`。
+  也不需逐台改配置（真实反馈：操作困难）。`source_resolve` 开关也已废弃，解析恒开。
 - **默认不开启**：知识库以**注释**形式提供 `search_roots`，取消注释 + bump `catalog_version`
   才生效 —— 开启是一次显式的策展动作，不是升级的副作用。
 

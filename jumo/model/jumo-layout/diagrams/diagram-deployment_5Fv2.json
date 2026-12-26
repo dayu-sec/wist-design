@@ -4,9 +4,9 @@
     "y": 0.0
   },
   "nodes": {
-    "node:WistGatewayHost": {
-      "x": 562.3242,
-      "y": 351.78516
+    "node:AgentHost2": {
+      "x": 273.91016,
+      "y": 511.41016
     },
     "node:AgentHost1": {
       "x": 273.91016,
@@ -20,13 +20,13 @@
       "x": 448.11914,
       "y": 360.8203
     },
+    "node:WistGatewayHost": {
+      "x": 562.3242,
+      "y": 351.78516
+    },
     "network:ManagedServiceZone": {
       "x": 1068.9824,
       "y": 361.30664
-    },
-    "node:AgentHost2": {
-      "x": 273.91016,
-      "y": 511.41016
     }
   },
   "sizes": {

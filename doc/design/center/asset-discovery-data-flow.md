@@ -96,6 +96,7 @@ flowchart TD
 - `targets[]` 不直接落 atlas 的服务/端点对象；它只作为采集提示，P0 忽略。
 - `host.id` 形如 `hostname:<name>` 时映射为 `external_ref`，**不能**当 `machine_id`。
 - host 资源的 `os.name` / `os.version` / `host.arch` 映射为 `HostInventory.os_name` / `os_version` / `arch`。`os.name` 是**产品名**（`macOS` / `Ubuntu`），不是 sysinfo 的内核名（`Darwin`）；Linux 上 `os.version` 是内核版本。
+- host 资源的 `host.hardware_uuid` 映射为 `HostInventory.hardware_uuid`（Linux `product_uuid` / macOS `IOPlatformUUID`，agentd 侧统一小写）。它是**归并证据**，不改 `host.id`：主机按 `cloud_instance_id → hardware_uuid → machine_id → host_name` 的顺序认，`machine_id` 在镜像克隆时会撞车。
 - **进程与主机的退役判据不同**：进程按「一份快照没出现」算（churn 是常态）；主机按「连续 N 份完整快照都没出现」算（`HOST_STALE_AFTER_MISSES`，默认 3）—— 主机消失可能只是一轮探针失败。
 - 主机退役要**多主机快照**才触发。当前适配器一台机一个信封，所以这条清扫实际上要等网关侧聚合 / CMDB 同步这类多主机输入；机制已就位，单主机输入下是空操作。
 

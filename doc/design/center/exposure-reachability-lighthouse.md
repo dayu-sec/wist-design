@@ -195,13 +195,13 @@ wist-center ◀──(节点认证，出站拉取)── wist-lighthouse   ① �
    - **主机暴露**（`exposure.listeners`）：本机监听套接字 / 端口事实（谁在听、绑定地址、属主），不依赖外部观测。
    - **网络暴露**（`exposure.reachability`）：灯塔 vantage 从外部 / 办公网回连实测的逐端口结果（`reachable` / `refused` / `timeout` / `unknown`）+ `egress_attribution`（§12），描述「网络侧看不看得见、连得上不上」。
    - 两者在报告中是独立的 finding 节，不做跨节的「危险度」判定（`judged` 仍为 `false`）。
-2. **网关声明网络暴露等级**：网关配置 `[exposure] network_level`（`wist-gateway.toml`，启动校验只接受 `0..=3`，越界拒启）：
+2. **网关声明网络暴露等级**：网关管理面设置网络暴露等级（`GET/PUT/DELETE /api/v1/admin/exposure/settings`，`wist-gateway-web`「节点配置」页；落单例表 `exposure_settings`，`PUT` 只接受 `0..=3`，越界 400；`DELETE` 清除设置）：
    - `0` = 互联网暴露（internet）
    - `1` = 办公网暴露（office）
    - `2` = 受限内网 / 管理网白名单（restricted）
    - `3` = 隔离 / 无入向（isolated）
-   - 未配置 = `unknown`（不猜、不默认）。
-3. **注入与不可自报**：网关在发起 `exposure` 调查时把 `network_exposure_level` 注入窄参数（仅 `exposure`，其他题目不带）；调用方（管理面 / 开放面）请求体不接受该字段——`LaunchInvestigationRequest` 为 `deny_unknown_fields`，等级只能来自部署方网关配置。同一 `command_id` 的幂等比较含注入后的参数。
+   - 未设置 = `unknown`（不猜、不默认）。
+3. **注入与不可自报**：网关在发起 `exposure` 调查时把 `network_exposure_level` 注入窄参数（仅 `exposure`，其他题目不带）；调用方（管理面 / 开放面）请求体不接受该字段——`LaunchInvestigationRequest` 为 `deny_unknown_fields`，等级只能来自网关管理面设置。同一 `command_id` 的幂等比较含注入后的参数。
 4. **报告威胁等级**：agentd 解析 `network_exposure_level`（宽容：`0..=3` 取，其余忽略）后，在每条 `exposure.reachability` finding 上写：
    - `network_exposure_level`：声明的等级数字（未配置时不出现该字段）；
    - `threat_level`：`0→high`、`1→medium`、`2→low`、`3→none`、未配置→`unknown`；
@@ -211,3 +211,28 @@ wist-center ◀──(节点认证，出站拉取)── wist-lighthouse   ① �
 5. **脱敏策略**：`investigation/redaction-policy.toml` 的 `finding_keys` 允许 `threat_level` 与 `network_exposure_level`。
 6. **不在本仓库**：资产风险汇总 / 主机监听 × 网络等级 × 实测结果的 join 与资产危险分级由另外的系统实现；本设计只保证这两个事实在同一份调查报告中可读、可关联（同 agent、同时间、同端口）。
 7. **发布顺序**：gateway 与 agentd 可各自先上——新 gateway 注入的 `network_exposure_level` 被旧 agentd 当未知参数宽容忽略；新 agentd 在未注入时标 `unknown`；light-ctrl / center / gwlinkd 无接口变化。
+8. **管理面设置（不重启生效）**：`GET/PUT/DELETE /api/v1/admin/exposure/settings`（`wist-gateway-web`「节点配置」页可改）：`PUT {network_level: 0..3}` 落单例表 `exposure_settings`（越界 400 `exposure_settings_invalid`），`DELETE` 清除设置回到未设置（`threat_level = unknown`）；不落部署配置。发起调查时读取当前设置注入；读设置失败只告警并按未设置处理，不阻断调查。维护员只读，写入需管理员令牌。
+
+## 14. 修订（2026-12-26）：暴露面扩展事实 → Atlas（入库 + 展示）
+
+> 复用 §8 的扩展事实通道（`investigation-surfaces.md` §8），不新增帧类型，不改数据面。
+
+1. **产出**：`exposure` 调查完成时，除 `IVSREP` 报告外再发一帧扩展事实 `wist.extfact.exposure/v1`
+   （` DSNAP: ` 信封 `schema=atlas.in.extfact.v1`，与报告共用 sink / `seq` 空间）；
+   发送失败只记 detail，不回滚已生成的报告。
+2. **内容**：`host`（`host_name` + 可选 `machine_id`）、`network_exposure_level?`（§13 声明等级）、
+   `threat_level`（声明映射，必须与等级一致；未设置/未测为 `unknown`）、
+   `listeners[]`（本次扫描的**完整**监听集合，不受报告 `top` 截断；`proto/address/port/bind_scope/uid?/pids?/process_names?`）、
+   `reachability[]`（每个 vantage × `(proto, family, port)` 的实测 `outcome` + `observed_source_ip?` +
+   `egress_attribution?` + `binding_outcome?`/`binding_port?`）。闭集与 `wist-contracts` 的
+   `ExposureExtendedFact` 同口径。
+3. **Atlas 入库**：独立表 `host_exposure_extended_fact`（迁移 `0033`），主键 `host_id`（一台主机一份最新快照）；
+   `observed_at` 新者生效（旧事实不覆盖新）；`listeners` / `reachability` 存 JSONB。
+   它是观测快照：**不新建主机、不参与 presence / `stale_at` 清扫**；主机定位不到计 `unresolved_extended_fact_count`。
+4. **Atlas 展示**：`GET /api/topology/host/{id}` 的 `HostTopologyHttpView` 新增 `exposureFact`
+   （未调查过的主机省略该字段）；`wist-atlas-web` 主机档案卡（左栏）展示声明威胁等级 / 网络等级 /
+   完整监听摘要 / 逐 vantage 实测结果与归属；并写入 OpenAPI（`HostExposureFactDoc`）。
+5. **发布顺序**：**Atlas 先能接收并入库/展示 → agentd 再产出**（旧 agentd 不产出时 Atlas 行为不变；
+   旧 Atlas 收到 exposure 帧会因未知 topic 判 permanent 进 rescue，不阻断其它帧）。
+6. **失败与未知**：扫描不可用 / 未执行灯塔回连时仍发扩展事实（`listeners` / `reachability` 如实为空，
+   `threat_level` 按声明），不得用“空列表”暗示“未暴露”；看板只陈述“上次调查看到了什么”。

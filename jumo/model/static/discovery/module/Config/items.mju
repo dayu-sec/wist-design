@@ -36,11 +36,8 @@ struct ExecutionSection {
 }
 
 struct DiscoverySection {
-  host_enabled
-  network_enabled
-  endpoint_enabled
-  process_enabled
-  container_enabled
+  snapshot_uplink_enabled
+  snapshot_uplink_interval_seconds
 }
 
 struct TelemetrySection {
