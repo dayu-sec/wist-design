@@ -435,11 +435,14 @@ agentd 侧 schema：`wist.extfact.process/v1`；Atlas 输入沿用 `atlas.in.<fa
 兼容顺序：**Atlas ingest/存储先能接收与合并扩展事实 → 最后 agentd 产出**（复用现有 DSNAP
 路由直通，无需改 wparse）；旧 agentd 不产出扩展事实时 Atlas 行为与现状一致。
 
-### 8.6 暴露面扩展事实（`wist.extfact.exposure/v1`，2026-12-26）
+### 8.6 暴露面扩展事实（`wist.extfact.exposure/v1|v2`，2026-12-26；v2 2026-12-27）
 
-- **产出**：`exposure` 调查完成时另发一帧 `wist.extfact.exposure/v1`（同 ` DSNAP: ` 信封
+- **产出**：`exposure` 调查完成时另发一帧扩展事实（同 ` DSNAP: ` 信封
   `schema=atlas.in.extfact.v1`，topic `exposure`）；载荷：`host`、`network_exposure_level?`、
-  `threat_level`、`listeners[]`（完整监听集合）、`reachability[]`（vantage 逐端口实测）。
+  `threat_level`、`listeners[]`（完整监听集合）、`reachability[]`（vantage 逐端口实测，v2 另带
+  `vantage_network?` / `direction?`）、`reachability_directions[]`（v2：逐灯塔方向结论，含认领失败 /
+  无目标灯塔的 `failure_class?`）。agentd 自 2026-12-27 产出 `wist.extfact.exposure/v2`；
+  Atlas 同时接受 v1 / v2（旧 v1 缺新字段按空/省略处理），迁移 `0034` 存 `reachability_directions`。
 - **Atlas**：按 body schema 分派到 exposure 分支；只 enrich 已存在主机（定位不到计
   `unresolved`，不新建主机），写独立表 `host_exposure_extended_fact`（主键 `host_id`，
   `observed_at` 新者生效），不参与 discovery 清扫；`HostTopologyView` / HTTP 响应新增

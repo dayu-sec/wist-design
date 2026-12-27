@@ -218,6 +218,8 @@ wist-center ◀──(节点认证，出站拉取)── wist-lighthouse   ① �
 > 复用 §8 的扩展事实通道（`investigation-surfaces.md` §8），不新增帧类型，不改数据面。
 
 1. **产出**：`exposure` 调查完成时，除 `IVSREP` 报告外再发一帧扩展事实 `wist.extfact.exposure/v1`
+   （2026-12-27 起 agentd 产出 v2，新增 `reachability_directions[]` 与逐行 `vantage_network` / `direction`，见 §16；
+   消费方同时兼容 v1 / v2）
    （` DSNAP: ` 信封 `schema=atlas.in.extfact.v1`，与报告共用 sink / `seq` 空间）；
    发送失败只记 detail，不回滚已生成的报告。
 2. **内容**：`host`（`host_name` + 可选 `machine_id`）、`network_exposure_level?`（§13 声明等级）、
@@ -236,6 +238,35 @@ wist-center ◀──(节点认证，出站拉取)── wist-lighthouse   ① �
    旧 Atlas 收到 exposure 帧会因未知 topic 判 permanent 进 rescue，不阻断其它帧）。
 6. **失败与未知**：扫描不可用 / 未执行灯塔回连时仍发扩展事实（`listeners` / `reachability` 如实为空，
    `threat_level` 按声明），不得用“空列表”暗示“未暴露”；看板只陈述“上次调查看到了什么”。
+
+## 16. 修订（2026-12-27）：灯塔侧网段与方向结论进扩展事实（exposure v2）
+
+> 目的：让报告与 Atlas 都能直接回答「与哪个网络之间：可出 / 可入」，而不是只看到灯塔 vantage id。
+
+1. **灯塔侧网段（可选）**：`wist-light-ctrl` 新增 `[vantage].network`（CIDR，如 `10.168.0.0/24`），
+   可选；缺省 / 空 = 旧行为。**不能由容器内网卡自动猜**（容器看到的是 docker bridge）；
+   由 `wist-light-stack` / `wist-gateway-stack` 宿主侧 localize 脚本按默认路由网卡取 IPv4 网段作为初值
+   （`LIGHT_NETWORK_CIDR` 环境变量优先，现场可在 `values/*/sys_value.yml` 覆盖；取不到就留空）。
+   注册灯塔节点时随 `network` 上报到中心（旧中心请求体 `deny_unknown_fields`，所以未配置时不上报该键），
+   中心存 `lighthouse_nodes.network`（启动幂等 `ALTER TABLE`），下发调查命令的 `lighthouses[]` 带 `network`
+   （center / gateway 只做白名单透传并做 CIDR 校验；agentd 也应拒非法值）。
+2. **报告展示**：`exposure.reachability` 的 `title` / 结论首句标签变为
+   `internal-DAYU01（灯塔侧 10.168.0.0/24 → 本机 10.158.0.10）`；无网段时回落
+   `internal-DAYU01（10.168.0.193:19600 → 本机 10.158.0.10）`（endpoint 去 scheme / 末尾 `/`）；
+   两者都无时退回仅 vantage 标签（旧任务/旧灯塔兼容）。认领失败无观测源 IP 时显示 `internal-DAYU01（灯塔侧 10.168.0.0/24）`。
+3. **扩展事实 v2（`wist.extfact.exposure/v2`）**：契约升版（v1 保留供消费方兼容解析）；
+   - `reachability[]` 每条新增可选 `vantage_network?`、`direction?`（稳定 token：`bidirectional` /
+     `outbound_only` / `outbound_partial_inbound` / `outbound_inbound_unconfirmed` /
+     `outbound_inbound_unmeasured` / `outbound_blocked` / `outbound_tls_failed` / `unknown`）；
+   - 顶层新增 `reachability_directions[]`（可选，空省略）：每台灯塔一条方向结论，含
+     `vantage_id`、`vantage_kind?`、`lighthouse_id?`、`vantage_network?`、`direction`、
+     `observed_source_ip?`、`binding_outcome?`/`binding_port?`、`failure_class?`（认领失败分类闭集
+     `config/dns/connect/timeout/tls/http_rejected/response/other`）。**认领失败 / 无目标的灯塔没有逐端口行，
+     但方向结论必须能进 Atlas**，所以用顶层列表而不是只挂在行上。
+   - agentd 只在 `exposure` 调查产出 v2；Atlas 同时接受 v1 / v2，存 `reachability_directions` JSONB
+     （迁移 `0034`，旧 v1 默认空数组），主机拓扑响应/OpenAPI 与前端展示同步新增字段/方向标签。
+   - 发布顺序：**中心 + gateway 先支持 `lighthouses[].network` → light-ctrl / stack 再上报 → Atlas 先收 v2 →
+     agentd 最后产出 v2**；旧中心/旧 agentd 不识别新字段时按既有 `deny_unknown_fields` / 可选字段兼容口径处理。
 
 ## 15. 修订（2026-12-27）：agent 身份证书链与共享灯塔信任锚（A 方案）
 
