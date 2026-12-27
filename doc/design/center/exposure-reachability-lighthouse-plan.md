@@ -39,7 +39,7 @@
 2. 若发现端口为空：不向任何灯塔认领；监听扫描可用时报告写「外部可达性实测未执行：未发现非回环 TCP IPv4 监听端口」，扫描不可用/不完整时写「监听扫描不可用或不完整，无法确定可测端口」；状态均为 `unknown`，不得写成未暴露。
 3. 对任务里的每台灯塔：出示既有 agent 身份 + 取件号 + `ports: [发现端口]`，去灯塔关联。
 4. 灯塔核对三条：有发给自己的、针对 X 的有效许可；来者认证身份就是 X；取件号对。全满足才继续。
-5. 灯塔确定探测目标：拒绝带预置 `targets` 的许可（不再兼容固定端口模式），只使用 agent 提交的发现端口：最多取前 100 个输入端口，去重并跳过 0，再按许可 `max_targets` 与本地 `max_targets_per_task` 取小截断；一个端口都没有则拒绝认领。灯塔从这条连接观测源 IP，只对这个源 IP、只对上述目标做 TCP 握手并立即断开。
+5. 灯塔确定探测目标：拒绝带预置 `targets` 的许可（不再兼容固定端口模式），只使用 agent 提交的发现端口：最多取前 256 个输入端口，去重并跳过 0，再按许可 `max_targets` 与本地 `max_targets_per_task` 取小截断；一个端口都没有则拒绝认领。灯塔从这条连接观测源 IP，只对这个源 IP、只对上述目标做 TCP 握手并立即断开。
 6. 结果返回给 agentd；agentd 作为 `exposure.reachability` 按 vantage 写入同一份调查报告（IVSREP → 证据库）。
 7. 某台灯塔失败 / 不可达 / 未配置：该 vantage 记 `unknown`，不影响其它 vantage 和本机快照；绝不记成「未暴露」。
 
@@ -48,9 +48,9 @@
 - **无许可不测**：没有中心队列里发给自己的许可，灯塔不探测任何目标。
 - **许可绑定 agent X**：只有认证为 X 的连接才被接受；别的 agent 拿取件号也关联不了。
 - **目标 IP 只取这次认证连接的源 IP**，不接受请求指定的任意地址。
-- **端口来自发现事实，受许可上限约束**：agentd 只能提交本机暴露面调查发现的 TCP IPv4 非 loopback 端口（去重），灯塔校验合法性并按许可 `max_targets` 截断；不能指定第三方 IP、协议、模式，也不能扩大许可主体 / 有效期 / 取件号。认领请求体限 8KB、端口输入先截断到 100；灯塔地址默认只收 `https://`（明文 `http://` 需显式 `[light].allow_insecure_http = true` 开发开关）；监听扫描不完整时记为 `unknown` 且不认领灯塔。
+- **端口来自发现事实，受许可上限约束**：agentd 只能提交本机暴露面调查发现的 TCP IPv4 非 loopback 端口（去重），灯塔校验合法性并按许可 `max_targets` 截断；不能指定第三方 IP、协议、模式，也不能扩大许可主体 / 有效期 / 取件号。认领请求体限 8KB、端口输入先截断到 256；灯塔地址默认只收 `https://`（明文 `http://` 需显式 `[light].allow_insecure_http = true` 开发开关）；监听扫描不完整时记为 `unknown` 且不认领灯塔。
 - **有效期由 TTL 限定，可撤销；限流 / 并发 / 配额按租户与 agent 分级**。
-- **agentd 不能改许可**（主体 / 上限 / 有效期 / 端口上限），也不能向灯塔取任务；探测端口只来自它提交的发现端口，并受输入上限（100）与许可 `max_targets` 双重截断。
+- **agentd 不能改许可**（主体 / 上限 / 有效期 / 端口上限），也不能向灯塔取任务；探测端口只来自它提交的发现端口，并受输入上限（256）与许可 `max_targets` 双重截断。
 - 共享互联网灯塔的许可按租户隔离；办公灯塔只拿本客户 / 本栈许可。
 - **共享互联网灯塔注册授权**：`kind=internet` 会拉取全租户许可，只有中心 `[light].internet_gateways`（栈侧 `LIGHT_INTERNET_GATEWAYS`）里列出的 gateway 节点才能注册 / 拉取；未列出的网关注册被拒（403）。
 - **灯塔 kind 不可变**：`internal → internet` 原地改 kind 被拒；网关-客户绑定变更后，办公灯塔必须先重新注册，拉取时也复核当前绑定与租户过滤（不会带走旧租户队列）。
@@ -77,10 +77,10 @@
 4. ✅ **`wist-gateway-stack`**：集成 `wist-light`（`scripts/init-light.sh` + `identity/light` 投影；控制台并入 `wist-gateway-web`「灯塔探测」页，不再部署独立 `wist-light-web`）；注册时上报 internal 灯塔地址；agent 信任根与网关一致（网关 CA / agent CA）。
 5. ✅ **gateway / gwlinkd**：透传调查命令里的 `lighthouses` + 取件号（只做通道，不解释范围）；gwlinkd 把 `credential.json` / 中心信任锚写成身份目录属组可读（0640）供办公灯塔投影。
 6. ✅ **agentd**：解析 `lighthouses` + 取件号；在暴露面调查任务中本地扫描发现端口（完整监听集合、不受 `rows` 截断影响），逐灯塔认领时提交发现端口；发现 0 个端口时不认领并写明确 `unknown` 证据；合并结果写入 `exposure.reachability`（每灯塔一节，按 vantage）。
-7. ✅ **端口发现式修订（2026-12-26，路线 A）**：中心删除 `probe` / 固定端口参数（许可不预置端口）；light-ctrl 接受认领请求的可选 `ports`，**不再兼容**许可预置 `targets`（非空即拒），发现端口先去重/跳过 0（输入上限 100）再按许可上限截断并探测，无端口则拒绝认领；记录视图回填实测 targets。
+7. ✅ **端口发现式修订（2026-12-26，路线 A）**：中心删除 `probe` / 固定端口参数（许可不预置端口）；light-ctrl 接受认领请求的可选 `ports`，**不再兼容**许可预置 `targets`（非空即拒），发现端口先去重/跳过 0（输入上限 256）再按许可上限截断并探测，无端口则拒绝认领；记录视图回填实测 targets。
 8. ⏳ **测试与版本门**：多 vantage、单灯失败、未配置、TTL / 撤销、跨租户、旧版本拒收（`deny_unknown_fields`）；发布顺序：先 light-ctrl，再中心 / agentd（旧 agentd 遇空 `targets` 会认领失败；新 agentd 遇旧 light-ctrl 会因 `ports` 字段被 400）。
    - 已完成 dev 端到端正向联调：中心签发两灯许可 → 两灯拉取 → agentd 本地发现 16 个端口并提交 → 两灯 claim → 报告含两条 `exposure.reachability`（`internal-X4` / `internet`，端口为发现集合）；错误 token 认领被 403 拒绝。
-   - 已完成 dev 负向端到端：管理面无/错令牌 401、带 `probe` 422、错 token / 跨 agent / 跨租户 / 跨灯塔 403/404、空端口 400 且任务可继续认领、超大请求体 413、端口 >100 截断、过期 / 撤销 409、旧预置 `targets` 许可 ingest 拒收、单灯不可达该 vantage `unknown` 而他灯正常。
+   - 已完成 dev 负向端到端：管理面无/错令牌 401、带 `probe` 422、错 token / 跨 agent / 跨租户 / 跨灯塔 403/404、空端口 400 且任务可继续认领、超大请求体 413、端口 >256 截断、过期 / 撤销 409、旧预置 `targets` 许可 ingest 拒收、单灯不可达该 vantage `unknown` 而他灯正常。
    - 剩余：各仓版本号与发布顺序；Windows 实机验证（见 `wist-agentd` issue）；「未配置灯塔 / 0 端口 / 扫描不完整」栈级演练待补（后者有单测）。
 9. ✅ **路径绑定验证（binding，P0）**：agentd 从 `[light].binding_port_candidates`（默认 `[443, 80, 8443, 8080]`，空 = 关闭）挑空闲且不在发现端口的端口临时监听（一次调查共用一个端口 + 一次性 nonce，短 TTL / 连接数上限，claim 结束关闭）；claim 带 `binding{port, nonce}`；灯塔从认证会话观测到的源 IP 连该端口做 HMAC 挑战应答，结果写 `ProbeResult.binding{port, outcome}`；报告 `exposure.reachability` 标 `egress_attribution`（`direct_interface` / `verified_path` / `reachable_but_unauthenticated` / `egress_only`）。dev 两灯塔实测 `verified`（18443）。发布顺序：先 light-ctrl 再 agentd。
 10. ✅ **主机 / 网络暴露分层与网关暴露等级（2026-12-26）**：主设计 §13。网关管理面设置网络暴露等级（`GET/PUT/DELETE /api/v1/admin/exposure/settings`，`wist-gateway-web`「节点配置」页「暴露面等级」卡片；0 internet / 1 office / 2 restricted / 3 isolated，越界 400；未设置 = unknown；不落部署配置）在发起 `exposure` 调查时注入 `network_exposure_level`（调用方不可自报）；agentd 在每条 `exposure.reachability` 上写 `network_exposure_level` 与声明映射的 `threat_level`（high / medium / low / none / unknown），`exposure.listeners` 不变；资产风险汇总 / join 由另外系统实现。dev 实测：设 `network_level = 1` → 两条 `exposure.reachability` 均 `threat_level = medium`；清除设置 → `threat_level = unknown`。
