@@ -86,7 +86,8 @@
 9. ✅ **路径绑定验证（binding，P0）**：agentd 从 `[light].binding_port_candidates`（默认 `[443, 80, 8443, 8080]`，空 = 关闭）挑空闲且不在发现端口的端口临时监听（一次调查共用一个端口 + 一次性 nonce，短 TTL / 连接数上限，claim 结束关闭）；claim 带 `binding{port, nonce}`；灯塔从认证会话观测到的源 IP 连该端口做 HMAC 挑战应答，结果写 `ProbeResult.binding{port, outcome}`；报告 `exposure.reachability` 标 `egress_attribution`（`direct_interface` / `verified_path` / `reachable_but_unauthenticated` / `egress_only`）。dev 两灯塔实测 `verified`（18443）。发布顺序：先 light-ctrl 再 agentd。
 10. ✅ **主机 / 网络暴露分层与网关暴露等级（2026-12-26）**：主设计 §13。网关管理面设置网络暴露等级（`GET/PUT/DELETE /api/v1/admin/exposure/settings`，`wist-gateway-web`「节点配置」页「暴露面等级」卡片；0 internet / 1 office / 2 restricted / 3 isolated，越界 400；未设置 = unknown；不落部署配置）在发起 `exposure` 调查时注入 `network_exposure_level`（调用方不可自报）；agentd 在每条 `exposure.reachability` 上写 `network_exposure_level` 与声明映射的 `threat_level`（high / medium / low / none / unknown），`exposure.listeners` 不变；资产风险汇总 / join 由另外系统实现。dev 实测：设 `network_level = 1` → 两条 `exposure.reachability` 均 `threat_level = medium`；清除设置 → `threat_level = unknown`。
 11. ✅ **灯塔侧网段与方向结论进扩展事实（2026-12-27）**：主设计 §16。`[vantage].network` 可选字段
-    （宿主 localize 从默认路由网卡取 IPv4 CIDR，`LIGHT_NETWORK_CIDR` 覆盖，不从容器网卡猜）→ 中心节点表
+    （仅 internal 办公灯塔：宿主 localize 从默认路由网卡取 IPv4 CIDR，`LIGHT_NETWORK_CIDR` 覆盖，不从容器网卡猜；
+    internet 灯塔不自动探测也不上报/展示）→ 中心节点表
     `lighthouse_nodes.network`（启动幂等加列）→ 命令 `lighthouses[].network` → agentd 报告标签
     `internal-DAYU01（灯塔侧 10.168.0.0/24 → 本机 10.158.0.10）`；`wist.extfact.exposure/v2` 新增逐行
     `vantage_network` / `direction` 与顶层 `reachability_directions[]`（含认领失败 `failure_class`），Atlas

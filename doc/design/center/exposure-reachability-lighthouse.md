@@ -243,10 +243,13 @@ wist-center ◀──(节点认证，出站拉取)── wist-lighthouse   ① �
 
 > 目的：让报告与 Atlas 都能直接回答「与哪个网络之间：可出 / 可入」，而不是只看到灯塔 vantage id。
 
-1. **灯塔侧网段（可选）**：`wist-light-ctrl` 新增 `[vantage].network`（CIDR，如 `10.168.0.0/24`），
+1. **灯塔侧网段（可选，仅 `internal` 灯塔）**：`wist-light-ctrl` 新增 `[vantage].network`（CIDR，如 `10.168.0.0/24`），
    可选；缺省 / 空 = 旧行为。**不能由容器内网卡自动猜**（容器看到的是 docker bridge）；
-   由 `wist-light-stack` / `wist-gateway-stack` 宿主侧 localize 脚本按默认路由网卡取 IPv4 网段作为初值
+   `wist-gateway-stack` 办公灯塔（`kind=internal`）由宿主侧 localize 脚本按默认路由网卡取 IPv4 网段作为初值
    （`LIGHT_NETWORK_CIDR` 环境变量优先，现场可在 `values/*/sys_value.yml` 覆盖；取不到就留空）。
+   **互联网灯塔（`kind=internet`，如 `wist-light-stack`）不自动探测、也不接受/上报/展示 `network`**：
+   其「侧」就是公网，宿主默认路由网卡通常是云 VPC 私网，不能代表灯塔侧网络；
+   light-ctrl / center / agentd 三层均对 `internet` 灯塔忽略该字段（兼容旧配置/历史脏值）。
    注册灯塔节点时随 `network` 上报到中心（旧中心请求体 `deny_unknown_fields`，所以未配置时不上报该键），
    中心存 `lighthouse_nodes.network`（启动幂等 `ALTER TABLE`），下发调查命令的 `lighthouses[]` 带 `network`
    （center / gateway 只做白名单透传并做 CIDR 校验；agentd 也应拒非法值）。
