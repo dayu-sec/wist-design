@@ -59,7 +59,7 @@ wist-center ◀──(节点认证，出站拉取)── wist-lighthouse   ① �
 - **D10（只出证据）**：沿用 `judged=false` 与「证据在边缘/外部、判断在中心」。最终结论由 center join：
   本机监听快照 × 灯塔逐端口实测 × 云侧 EIP/NAT/安全组/LB × 反代/LB 前置 × 入站流历史。
 - **D11（部署形态：多租户共享灯塔）**：灯塔是所有租户共用的公网服务；租户隔离靠「登记/取结果时 center 的服务身份限定租户」+「认领时 agent 证书的 URI SAN 租户与登记租户一致」两层共同保证。灯塔需要按租户维护 agent CA 信任锚（验链后核对 SAN 的 tenant/env/agent_id），登记/结果/探测任务按租户隔离，限流、并发与配额按租户/按 agent 分级（防邻居噪音）。共享互联网灯塔从中心拉取各租户里指向 internet vantage 的许可；办公灯塔只拉本客户 / 本栈的许可。
-- **D12（v1 允许测试真实监听端口）**：`existing_listener` 从补充升为 v1 必需能力；**端口由 agentd 在本次暴露面调查中从本机完整监听集合发现**（不受报告 `rows` 展示截断 / `top` 影响），认领时提交给灯塔；中心不在签发前选择端口，中心接口也不接受固定端口参数。灯塔只做 TCP 握手即关、不发送应用层数据、不重试、限速、任务短命，且端口数量受许可上限约束；被选真实端口仍需遵守「可达 ≠ 归属」：只有本地观察 / 监听快照匹配 / 云侧入口关系才能把结果归到本机服务，默认保留 `terminated_at_host=unconfirmed`。发现 0 个可测端口时**不认领灯塔**，报告写明未执行外部实测，不得写成未暴露。`test_listener` 保留为后续补充模式（当前未开放，不走中心固定端口参数）。
+- **D12（v1 允许测试真实监听端口）**：`existing_listener` 从补充升为 v1 必需能力；**端口由 agentd 在本次暴露面调查中从本机完整监听集合发现**（不受报告 `rows` 展示截断 / `top` 影响），认领时提交给灯塔；中心不在签发前选择端口，中心接口也不接受固定端口参数。灯塔只做 TCP 握手即关、不发送应用层数据、不重试、限速、任务短命，且端口数量受许可上限约束；被选真实端口仍需遵守「可达 ≠ 归属」：只有本地观察 / 监听快照匹配 / 云侧入口关系才能把结果归到本机服务，默认保留 `terminated_at_host=unconfirmed`。发现 0 个可测端口时**不认领灯塔**，报告写明未执行外部实测，不得写成未暴露。`test_listener` 保留为后续补充模式（当前未开放，不走中心固定端口参数）。**2026-12-28 起** Linux 上的 agentd 可在认领探测窗口内做本机入站观测（原始套接字只看 IPv4/TCP 头，需 `CAP_NET_RAW`）：对 `tcp/v4` 且结果为 `reachable`/`refused` 且命中该端口入站 SYN 的目标，把 `terminated_at_host` 升为 `confirmed` 并写 `local_inbound=syn_from_<src>:<port>`；未命中/不可用分别写 `not_observed`/`unavailable` 并保持 `unconfirmed`（不做事后流量库关联）。该确认只证明 TCP SYN 到达本机，不代表应用层协议/业务归属，仍不改变 `judged=false`。
 - **D13（v1 协议范围）**：v1 只做 **TCP IPv4**；IPv6 与 UDP 明确记 `unknown`（后续再扩）。结论单位仍是 `(地址族, 协议, 端口)`，证据模型不封死扩展。
 - **D14（归属策略）**：接受 `existing_listener` 默认 `terminated_at_host=unconfirmed`，先靠监听快照 + 云侧入口绑定 join 佐证；强确认（nonce）留给 `test_listener` 或后续本地埋点。
 - **D15（结果落点：走现有调查/证据链路）**：可达性结果最终作为调查报告落**证据服务**，复用现有调查链路：center 登记灯塔任务后，以调查命令带 `cmd_id / probe_id / 取件号` 下发；agentd 认领、探测，把灯塔结果与本地事实作为调查报告上报（`IVSREP`）→ 数据面 sink → 证据服务（`cust_id` + `cmd_id`）→ center 按 `cmd_id` 检索。**不新增证据写入中继、不让灯塔直连证据服务、center 也不需要 `evidence:write`**。灯塔只短期保存任务/结果；center 可按 `probe_id` 向灯塔对账（对代理自述结果的交叉验证，v1 可选）。
@@ -238,6 +238,28 @@ wist-center ◀──(节点认证，出站拉取)── wist-lighthouse   ① �
    旧 Atlas 收到 exposure 帧会因未知 topic 判 permanent 进 rescue，不阻断其它帧）。
 6. **失败与未知**：扫描不可用 / 未执行灯塔回连时仍发扩展事实（`listeners` / `reachability` 如实为空，
    `threat_level` 按声明），不得用“空列表”暗示“未暴露”；看板只陈述“上次调查看到了什么”。
+
+## 17. 修订（2026-12-28）：探测窗内本机入站观测（terminated_at_host 确认）
+
+> 目的：`terminated_at_host=confirmed` 在暴露面调查当场从本机侧证据得出，不再事后 join 流量/证据库。
+
+1. **agentd 现场观测**：每次向灯塔 `probe-tasks:claim` 前启动本机入站 SYN 观测（Linux
+   `AF_INET / SOCK_RAW / IPPROTO_TCP`，需 root 或 `CAP_NET_RAW`），认领返回后停止；只解析 IPv4/TCP
+   头，匹配「目的地址为本机、目的端口在本次提交集合内、纯 SYN（SYN=1, ACK=0）」的入站包，不读/不落
+   应用层载荷；窗口内命中去重并封顶，避免异常扫描撑大内存。
+2. **报告口径**：仅 `tcp/v4` 且结果为 `reachable` / `refused` 的目标写 `local_inbound`：
+   - 命中：`terminated_at_host=confirmed` + `local_inbound=syn_from_<src_ip>:<src_port>`；
+   - 未命中：保持 `unconfirmed` + `local_inbound=not_observed`；
+   - 平台/权限不支持：保持 `unconfirmed` + `local_inbound=unavailable`，并使 `limits` 明确写明。
+   存在 `reachable` / `refused` 时 `detail` 追加「本机入站观测：…」行；全 `timeout` 不追加。
+3. **边界**：`confirmed` 只证明 TCP SYN 到达本机（可能由本机反代/端口转发处理），不代表应用层协议或
+   业务归属；仍是证据而非安全判定，`judged=false` 不变。扩展事实 v2 暂不新增字段，字段扩张随契约
+   联动另行评估。
+4. **中英双语（2026-12-28）**：`exposure` 报告（`exposure.listeners` 与 `exposure.reachability`）
+   同时给出中文原字段与可选英文字段：finding `title_en?` / `detail_en?` / `hint_en?`、row `note_en?`、
+   报告级 `limits_en?` / `verdict_en?`（加性字段，旧消费方忽略即可）；中文字段语义与旧报告完全一致。
+   `wist-gateway-web` 英文界面优先展示 `_en`，缺失时回退中文；`limits` / `limits_en` 需一一对应，
+   无法配对时省略报告级 `limits_en`。其他调查题目暂仍为中文正文（同机制可按题后续补齐）。
 
 ## 16. 修订（2026-12-27）：灯塔侧网段与方向结论进扩展事实（exposure v2）
 
