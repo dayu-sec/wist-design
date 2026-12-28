@@ -321,3 +321,220 @@ wist-center ◀──(节点认证，出站拉取)── wist-lighthouse   ① �
      许可 tenant 是中心客户 ID）；`internet` 仍要求一致。
 4. **过渡**：已签发且未到续期窗的 agent 证书只含 leaf；agentd 在续期（≤7 天一次）时拿到带链的
    `certificate`，之后共享灯塔才可验其链。共享灯塔上线前先将网关升级到带 A 方案支持的版本。
+
+## 18. 修订（2026-12-28）：客户外部地址暴露面评估接口契约
+
+> 目的：回答「客户外部 IP 的端口是否暴露」，不再只靠 agentd 出口 IP 的一次回连。
+> 依据已定计划：Atlas 投递客户外部 IP → light-stack 扫描外部 IP 开放端口（缓存 1 小时）→
+> 暴露面调查探测这些外部 IP:端口，并用本机入站流量确认是否终止在本机。
+> 两个既定决策：**(a) 复用 investigation，不新增 `external_exposure` 模块 / 不新增调查题；**
+> **(b) Light 节点注册不增加能力声明，默认所有灯塔支持（不加 capability 字段）。**
+
+### 18.1 数据流与归属边界
+
+```
+Atlas ──(既有快照 PUT，kind=external-addresses)──> Center
+Center ──(既有灯塔许可下发，加 external_addresses/external_target_policy)──> Light
+Light  ──(既有 claim 响应，加 external_targets)──> agentd
+agentd ──(既有 IVSREP 报告 + extfact)──> 证据 / Atlas
+```
+
+- 外部 IP 是**客户级**资产，不是主机级绑定：同一客户多个外部 IP 都可能命中本机，也可能属于客户其他主机；
+  报告只出证据，不把外部 IP 直接归给本机。
+- `terminated_at_host=confirmed` 只看本机入站 SYN 是否在该目标探测窗口内唯一命中（与 `sharing` 无关）；
+  `sharing` 照实标记：`dedicated` 表示该 IP 独占绑定，`shared`（NAT 池 / LB VIP / 共享出口）不推断该 IP
+  独占属于本机，但命中本机入站 SYN 时仍可确认「这次连接终止在本机」。
+- 灯塔只扫描/探测 Center 下发的、与当前任务 `tenant_id` 对应的外部地址；**agentd 不能指定扫描目标**。
+
+### 18.2 Atlas → Center：客户外部地址快照（复用既有快照接口）
+
+复用 `PUT/GET /api/v1/open/atlas/snapshots/external-addresses?tenant=<cust_id>`
+（既有 bearer 鉴权、16MB 上限、ETag / 原子落盘；Center 不解析存储内容）。
+`kind` 固定 `external-addresses`，body schema 固定 `wist.external_addresses/v1`：
+
+```json
+{
+  "schema": "wist.external_addresses/v1",
+  "observed_at": "2026-12-28T07:00:00Z",
+  "addresses": [
+    {
+      "ip": "203.0.113.10",
+      "family": "v4",
+      "kind": "eip",
+      "sharing": "dedicated",
+      "provider": "tencentcloud",
+      "external_ref": "eip-xxxx",
+      "port_hints": [443, 80],
+      "port_mappings": [
+        { "proto": "tcp", "external_port": 443, "internal_ip": "10.0.0.5", "internal_port": 8443 }
+      ]
+    }
+  ]
+}
+```
+
+字段与闭集：
+- `addresses[].ip`：合法 IPv4（本期只做 IPv4；`family` 仅 `v4`，非 v4 项忽略并计入日志）；
+- `kind`：`eip | wan_ip | eni_public_ip | nat_public_ip | load_balancer_vip | unknown`；
+- `sharing`：`dedicated | shared | unknown`（缺省 `unknown`）；
+- `provider` / `external_ref` / `port_hints` / `port_mappings` 均可选；`port_mappings` 只作本机端口匹配提示，
+  不作为「该 IP 属于本机」的证明。
+- 快照缺失 / 解析失败 / schema 不符：Center 按「无外部地址」处理并记 warn，不阻断调查；不缓存失败结果。
+- `tenant` 只来自 query，body 不再重复携带（避免两处不一致）。
+- 管理面另有只读视图 `GET /api/v1/admin/external-addresses?tenant=<cust_id>`，返回原始接收时间 / `observed_at` /
+  解析后的 `addresses` / `warnings`；它属于客户外部地址资产视图，不挂在 `exposure` 命名下（不限于暴露面调查）。
+
+### 18.3 Center → Light：灯塔许可载荷（加性可选字段）
+
+`GET /api/v1/gateway/lighthouse/tasks?lighthouse_id=…` 的 `tasks[]` 新增：
+
+```json
+{
+  "external_addresses": [ /* 同 18.2 的 addresses[]，按策略截断 */ ],
+  "external_target_policy": {
+    "scan_ttl_seconds": 3600,
+    "max_addresses": 16,
+    "max_ports_per_address": 64,
+    "max_external_targets": 256,
+    "port_scan_enabled": true
+  }
+}
+```
+
+- 只在 `kind = internet` 灯塔的许可中下发（办公灯塔 `internal` 不扫公网 IP；旧 payload 不变）。
+- `max_external_targets` 是外部 `ip:port` 探测数上限，与任务级既有 `max_targets`（agentd 发现端口目标上限）分别命名、语义独立；
+  Center `[light]` 配置键为 `external_scan_ttl_seconds` / `external_max_addresses` / `external_max_ports_per_address` /
+  `external_max_targets` / `external_port_scan_enabled`，下发时一一对应到上述字段。
+- 值来自 Center 配置与快照；未配置/无快照时两个字段省略（`skip_serializing_if`），老灯塔无感。
+- **不新增节点注册能力字段**：Light 节点注册请求/`lighthouse_nodes` 表都不变；
+  所有灯塔默认具备该能力，也不做 capability 协商。发布顺序保证旧灯塔不会收到新字段：
+  **light-ctrl 先升级 → center 再开始下发**。
+- `probe_id / probe_token / mode / max_targets / targets` 等既有字段语义不变；
+  `ports` 仍由 agentd 认领时按本机发现提交。
+
+### 18.4 Light：扫描缓存、认领与结果
+
+- `ClaimRequest` **不变**（仍为 `probe_id + token + ports[] + binding?`），agentd 不能指定扫描目标。
+- Light 对许可内 `external_addresses` 决定端口来源（按顺序，每个地址只取单一来源）：
+  1. `port_scan_enabled=false`：直接用 `port_hints`（去重、按 `max_ports_per_address` 截断，`port_source=atlas_hint`，
+     省略 `scan`）；`port_hints` 为空则该地址不进入 `external_targets`（不猜端口）；
+  2. 已有未过期扫描缓存（key = tenant + ip，TTL = `scan_ttl_seconds`，默认 3600s）：`port_source=scan_cache`；
+  3. 否则按 Light 本地 `[external_scan]` 配置（候选端口集 / 并发 / 超时，有界；无 `enabled` 开关）扫描开放端口并写缓存：
+     `port_source=scan_fresh`；扫描不完整记 `scan.state=partial` + `truncated=true`，失败记 `failed`。
+  - 有 `port_hints` 时可以作为初始候选，但若 `port_scan_enabled=true` 且无缓存仍按上述流程扫描；
+    实际端口来源统一写在 `port_source`。
+- 扫描与探测都只对任务内地址执行，受 `max_addresses` / `max_ports_per_address` / `max_external_targets` 截断；
+  截断必须显式标 `truncated`，不得静默少测。
+- 探测仍只做 **TCP 握手即断**（`side_effect = tcp_handshake_only`），逐目标记录耗时与时间窗，
+  用于 agentd 与同一探测窗内的本机入站 SYN 对齐。
+- `ProbeResult`（`POST /api/v1/agent/probe-tasks:claim` 响应）新增可选顶层字段 `external_targets[]`：
+
+```json
+{
+  "external_targets": [
+    {
+      "ip": "203.0.113.10",
+      "family": "v4",
+      "kind": "eip",
+      "sharing": "dedicated",
+      "provider": "tencentcloud",
+      "external_ref": "eip-xxxx",
+      "port_source": "scan_fresh",
+      "scan": {
+        "state": "scanned",
+        "scanned_at": "2026-12-28T07:40:00Z",
+        "expires_at": "2026-12-28T08:40:00Z",
+        "open_ports_count": 3,
+        "truncated": false,
+        "detail": ""
+      },
+      "results": [
+        {
+          "proto": "tcp",
+          "family": "v4",
+          "port": 443,
+          "outcome": "reachable",
+          "latency_ms": 3,
+          "detail": null,
+          "started_at": "2026-12-28T07:42:55.120Z",
+          "finished_at": "2026-12-28T07:42:55.123Z"
+        }
+      ]
+    }
+  ]
+}
+```
+
+- 闭集：`port_source = atlas_hint | scan_cache | scan_fresh`（每个地址只取单一来源，不合并）；
+  `scan.state = cache_hit | scanned | partial | failed`（未扫描时省略 `scan`，`port_source=atlas_hint`）；
+  `results[].outcome = reachable | refused | timeout | unreachable | unknown`（与既有 `TargetOutcome` 同口径）。
+- `started_at` / `finished_at` 为每目标探测时间窗（RFC3339 UTC）；旧 agentd 忽略新增字段。
+- 无 `external_targets`（旧灯塔 / 无外部地址 / 扫描失败）时 agentd 按「未执行外部地址实测」处理，
+  不写成「未暴露」。
+
+### 18.5 agentd：复用 investigation 的报告与扩展事实
+
+**不新增模块**：类型放 `wist_contracts::investigation` / `investigate_reachability.rs`，
+报告仍在 `exposure` 题目与 `wist.investigation.exposure/v1` 报告内完成。
+
+1. **本机入站观测扩展**：认领/探测窗口内的原始套接字观测从「提交端口集合」扩到**全部 TCP 目的端口**
+   （源地址仍须非本机、目的地址为本机；只读 IPv4/TCP 头，封顶与去重不变）。
+   对外部目标用于捕获端口映射后的本地端口。
+2. **新可选节 `exposure.external_reachability`**（同报告、同 `judged=false`；无外部目标时省略）：
+   逐行 `label = tcp/v4/<ip>:<port>`，`value = outcome`，`note` 用既有 `key=value; …` 机器串并新增：
+   - `external_ip=<ip>`、`external_port=<port>`、`external_kind=<kind>`、`external_sharing=<sharing>`；
+   - `port_source=<atlas_hint|scan_cache|scan_fresh>`、`scan_state=<state>`、
+     `scanned_at=<ts>`、`scan_expires_at=<ts>`；
+   - `local_port=<port|unknown>`：命中入站 SYN 时为 SYN 目的端口；否则有 `port_mappings` 提示时取提示值，
+     否则 `unknown`；
+   - `terminated_at_host=confirmed|unconfirmed` 与 `local_inbound=syn_from_<src_ip>:<src_port>|not_observed|unavailable`
+     （判定规则同 §17：只有 `reachable` 且匹配到该目标时间窗内的本机入站 SYN 才 `confirmed`；
+     时间窗按 `started_at/finished_at`，无入站 SYN 时保持 `unconfirmed`，观测不可用时写 `unavailable`）；
+   - `vantage=…`、`vantage_kind=…`、`lighthouse_id=…`、`observed_source_ip=…`、`latency_ms=…`。
+   - 检测到 `reachable` 但无本机入站 SYN 时，detail 明确「该外部地址/端口可达不等于终止在本机，可能是客户其他主机 / LB / 反代 / NAT」。
+3. **扩展事实**：`wist.extfact.exposure` 升 `v3`（`wist-contracts` `EXTFACT_EXPOSURE_SCHEMA_V3`），
+   新增可选 `external_reachability[]`（空省略），每条含
+   `vantage_id`/`vantage_kind?`/`lighthouse_id?`/`external_ip`/`family`/`kind`/`sharing?`/`proto`/`port`/
+   `outcome`/`local_port?`/`terminated_at_host`/`local_inbound?`/`port_source`/`scan_state?`/
+   `scan_expires_at?`/`observed_source_ip?`；`validate()` 对 v3 做闭集校验。
+   Atlas 需先支持接收 v1/v2/v3（旧 Atlas 收到 v3 按未知 schema 处理，因此发布顺序 Atlas 先于 agentd）。
+4. **失败/未知**：无外部地址、扫描失败、灯塔未返回外部结果分别如实写 `unknown` / 省略节，绝不写「未暴露」。
+   `limits` 追加非完备性说明（候选端口集有界、扫描缓存有时效、外部 IP 列表可能不全、端口映射未知）。
+5. **报告行键不新增顶层键**：沿用 `row_keys`（`label/value/note/note_en/source/mtime/ctime`），
+   新增 note token 不需要改 redaction policy；finding id 仍以 `exposure.` 前缀登记。
+
+### 18.6 发布顺序与兼容
+
+1. `wist-contracts`：新增 `ExternalAddress` / `ExternalAddressSnapshot` / `ExternalTargetPolicy` /
+   `ExternalTarget` / `ExternalTargetResult` 等类型（**放 `investigation.rs`**）与 `extfact.exposure/v3` 类型；
+2. `wist-atlas`：先支持 `v1/v2/v3` 扩展事实，落库/展示 `external_reachability`；
+3. `wist-light-ctrl`：`PulledTask` 增加可选 `external_addresses`/`external_target_policy`（`#[serde(default)]`），
+   `ProbeResult` 增加可选 `external_targets`，实现外部扫描缓存与探测；
+4. `wist-center`：读取 `external-addresses` 快照、入队 `LighthouseTask` 时带外部地址与策略（仅 internet 灯塔）；
+5. `wist-agentd`：消费 `external_targets`、全端口入站观测、产出 `exposure.external_reachability` 与 v3 扩展事实；
+6. `wist-gateway-web`：`investigationReport.ts` 补 note token 的中英标签与外部地址展示。
+
+- 旧的 `light-ctrl` 的 `PulledTask` 是 `deny_unknown_fields`：Center 只在 `external_addresses` 非空时下发，
+  且必须先完成 light-ctrl 升级再让 Center 开始附带；无快照时不带新键，旧灯塔照常工作。
+- 不做节点能力声明（按既定决策）；兼容靠字段可选 + 发布顺序。
+- 旧的 agentd 对 `ProbeResult` 无 `deny_unknown_fields`，忽略 `external_targets` 不受影响；
+  新 agentd 遇旧灯塔（无 `external_targets`）按未执行处理。
+
+### 18.7 修订（2026-12-28）：Light 周期同步外部地址并后台扫描（修复 claim 冷扫描超时）
+
+首测暴露问题：Light 在 claim 内同步做 16 地址 × 42 端口的冷扫描（concurrency=16、500ms，最坏 ~21s）
+超过 agentd 15s 认领超时；client 断开后任务停在 `probing`，报告落到 `class=timeout` 且没有外部 IP。
+
+1. **Center 新增周期同步接口**：`GET /api/v1/gateway/lighthouse/external-addresses?lighthouse_id=<id>`
+   （与 tasks 相同的节点 mTLS 认证 + 节点归属校验）。`kind=internet` 返回所有有外部地址快照的客户
+   （`tenants[]{tenant_id, observed_at?, received_at?, truncated, addresses[], policy}`，按 `[light]` 策略截断）；
+   `kind=internal` 返回空清单（按设计不扫公网）。不新增节点能力声明。
+2. **Light 周期同步 + 全量替换**：`[external_scan].sync_interval_seconds`（默认 60s）通过中心 mTLS 客户端拉清单；
+   注册表按返回清单全量替换（清单中消失的 IP 停扫并清缓存），仍存在地址保留缓存，由后台扫描按 TTL 刷新。
+3. **claim 不再冷扫描**：claim 只读缓存；未命中/过期时快速返回 `external_targets`（含 IP/kind/sharing）
+   与 `scan.state = pending`、`results=[]`，并触发异步后台扫描（同一时间只跑一个 tick）。
+   新增闭集值 `pending`（`wist-contracts` `EXTERNAL_SCAN_STATES` + light/agentd 消费方）。
+   agentd 将 `pending` 视为扫描未完成（`unknown` 证据），不写「未暴露」。
+4. **发布顺序**：`wist-contracts`（`pending`）→ `wist-center`（同步接口）→ `wist-light-ctrl`
+   （同步 + 后台扫描 + pending 返回）→ `wist-agentd`（展示 pending）。
+   现有任务的 `external_addresses` 字段保留作兼容/兜底，不是扫描触发条件。
