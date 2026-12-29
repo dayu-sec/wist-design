@@ -487,9 +487,10 @@ agentd ──(既有 IVSREP 报告 + extfact)──> 证据 / Atlas
      `scanned_at=<ts>`、`scan_expires_at=<ts>`；
    - `local_port=<port|unknown>`：命中入站 SYN 时为 SYN 目的端口；否则有 `port_mappings` 提示时取提示值，
      否则 `unknown`；
-   - `terminated_at_host=confirmed|unconfirmed` 与 `local_inbound=syn_from_<src_ip>:<src_port>|not_observed|unavailable`
-     （判定规则同 §17：只有 `reachable` 且匹配到该目标时间窗内的本机入站 SYN 才 `confirmed`；
-     时间窗按 `started_at/finished_at`，无入站 SYN 时保持 `unconfirmed`，观测不可用时写 `unavailable`）；
+   - `terminated_at_host=confirmed|unconfirmed|not_exposed` 与 `local_inbound=syn_from_<src_ip>:<src_port>|not_observed|unavailable`
+     （判定规则见 §18.8：源元组或探测信标唯一命中 `confirmed`；多条/不可验证/观测不可用 `unconfirmed`；
+     0 条可归属入站 SYN 且观测器可用 `not_exposed`）；
+   - 命中方式与诊断：`inbound_match=source_tuple|probe_marker|legacy`、`marker_hops=<n>`、`dscp_cleared=true`。
    - `vantage=…`、`vantage_kind=…`、`lighthouse_id=…`、`observed_source_ip=…`、`latency_ms=…`。
    - 检测到 `reachable` 但无本机入站 SYN 时，detail 明确「该外部地址/端口可达不等于终止在本机，可能是客户其他主机 / LB / 反代 / NAT」。
 3. **扩展事实**：`wist.extfact.exposure` 升 `v3`（`wist-contracts` `EXTFACT_EXPOSURE_SCHEMA_V3`），
@@ -519,6 +520,28 @@ agentd ──(既有 IVSREP 报告 + extfact)──> 证据 / Atlas
 - 不做节点能力声明（按既定决策）；兼容靠字段可选 + 发布顺序。
 - 旧的 agentd 对 `ProbeResult` 无 `deny_unknown_fields`，忽略 `external_targets` 不受影响；
   新 agentd 遇旧灯塔（无 `external_targets`）按未执行处理。
+
+### 18.8 修订（2026-12-29）：源元组 + 探测信标（TTL/DSCP）归属与 not_exposed
+
+首版按“源端口精确相等”匹配在 NAT 环境把真实到达也过滤掉，导致所有目标都落到 `unconfirmed`。改为：
+
+1. **agentd → light `probe_marker` 基准**：agentd 每次认领生成随机 `{ttl_base: 190..=205, tos_base: 1..=63}`，
+   随 claim 请求体（`ClaimRequest.probe_marker`，可选）发给 light；旧 light 拒收未知字段（400/422）时 agentd
+   去掉该字段重试一次，保留向后兼容。
+2. **light 逐目标派生信标**：第 i 个外部目标（按计划顺序）`ttl = ttl_base`，
+   `dscp = (tos_base + i) % 63 + 1`、`tos = dscp << 2`；探测 socket 上设 `IP_TTL` / `IP_TOS`；
+   `results[]` 回传 `source_ip`、`source_port` 与 `probe_marker{ttl,tos}`。
+3. **agentd 匹配规则**（同一目标时间窗内，唯一归属全局校验不变）：
+   - 规则 1：`hit.src_ip == source_ip && hit.src_port == source_port` → `confirmed`（`source_tuple`）；
+   - 规则 2：`1 ≤ probe_marker.ttl − hit.ttl ≤ 64` 且 `(hit.tos & 0xFC) == (marker.tos & 0xFC)` → `confirmed`（`probe_marker`）；
+     DSCP 被清零（期望非 0、观测高 6 位为 0）时退回 TTL 匹配并标 `dscp_cleared=true`；
+   - 命中 ≥2 条或被他目标共享 → `ambiguous` + `unconfirmed`；
+   - 0 条候选、观测器可用、时间窗可验证 → `not_exposed`；观测不可用/时间窗无效 → `unconfirmed`。
+4. **报告结论**：全部目标 `not_exposed`（无部分扫描、无未测地址）时标题与结论写“本机无暴露面”；
+   扫描已完成且 `open_ports_count=0` 的地址不算“未测”（无开放端口即无暴露面）；
+   否则按 confirmed / not_exposed / unconfirmed 计数如实描述。
+5. **闭集**：`wist-contracts` `EXTERNAL_TERMINATED_AT_HOST` 与 `atlas-domain`
+   `EXPOSURE_TERMINATED_AT_HOST_VALUES` 增加 `not_exposed`。
 
 ### 18.7 修订（2026-12-28）：Light 周期同步外部地址并后台扫描（修复 claim 冷扫描超时）
 
