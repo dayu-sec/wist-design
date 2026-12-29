@@ -497,7 +497,8 @@ agentd ──(既有 IVSREP 报告 + extfact)──> 证据 / Atlas
    新增可选 `external_reachability[]`（空省略），每条含
    `vantage_id`/`vantage_kind?`/`lighthouse_id?`/`external_ip`/`family`/`kind`/`sharing?`/`proto`/`port`/
    `outcome`/`local_port?`/`terminated_at_host`/`local_inbound?`/`port_source`/`scan_state?`/
-   `scan_expires_at?`/`observed_source_ip?`；`validate()` 对 v3 做闭集校验。
+   `scan_expires_at?`/`observed_source_ip?`；另附归属证据 `inbound_match?`/`marker_ttl?`/`marker_tos?`/
+   `marker_hops?`/`dscp_cleared?`/`inbound_ambiguous?`（见 §18.9）。`validate()` 对 v3 做闭集校验。
    Atlas 需先支持接收 v1/v2/v3（旧 Atlas 收到 v3 按未知 schema 处理，因此发布顺序 Atlas 先于 agentd）。
 4. **失败/未知**：无外部地址、扫描失败、灯塔未返回外部结果分别如实写 `unknown` / 省略节，绝不写「未暴露」。
    `limits` 追加非完备性说明（候选端口集有界、扫描缓存有时效、外部 IP 列表可能不全、端口映射未知）。
@@ -543,7 +544,42 @@ agentd ──(既有 IVSREP 报告 + extfact)──> 证据 / Atlas
 5. **闭集**：`wist-contracts` `EXTERNAL_TERMINATED_AT_HOST` 与 `atlas-domain`
    `EXPOSURE_TERMINATED_AT_HOST_VALUES` 增加 `not_exposed`。
 
-### 18.7 修订（2026-12-28）：Light 周期同步外部地址并后台扫描（修复 claim 冷扫描超时）
+### 18.9 修订（2026-12-29）：报告正文改「结论 / 证明 / 证伪 / 未决」结构
+
+现场验证（11 个可达目标、2 个 confirmed、9 个 `not_exposed`）后，报告正文不再只给计数，
+而是把「证明 / 证伪」及其证据分开写，供人工复核和 Atlas 展示直接引用：
+
+1. **agentd 报告 `exposure.external_reachability`**：
+   - `结论：` 先行：有 confirmed 时写「本机对互联网暴露面：确认暴露 N 个端口（`tcp/v4/ip:port`…）」，
+     再给 reachable / confirmed / not_exposed / unconfirmed 计数；全 `not_exposed` 仍写「本机无暴露面」。
+   - `证明：` 逐 confirmed 目标：`- 命题：<ip:port> 经 NAT/转发终止在本机（terminated_at_host=confirmed）`
+     + `  证据：`灯塔窗口 / 观测源 IP / 目标信标 `ttl/tos（DSCP）` / 本机入站 SYN 源元组 → 本机端口 /
+     入站 TTL（跳数 = 信标 TTL − 入站 TTL）、TOS（DSCP）/ 归属依据（`inbound_match`）。
+   - `证伪：` 列「命题 + 证据」：
+     1. 其余可达外部 IP:端口 终止在本机（各目标 DSCP + 窗口内 0 条可归属入站 SYN → `not_exposed`，
+        可达 ≠ 终止在本机）；
+     2. 源 IP + 源端口可用于归属本机（灯塔源元组 ≠ 本机观测 → NAT 改写，改用信标）；
+     3. N 个扫描无开放端口的外部地址存在暴露（`open_ports_count=0`、`truncated=false`）；
+     4. 本机其他端口无暴露、且归属已确认到应用层（端口集有界、仅观测 TCP SYN、只出证据不做判定）。
+   - `未决：`（有 unconfirmed / 未测地址 / 扫描不完整时出现）：逐目标给无法确认的原因
+     （观测器不可用、多条候选或共享、不可验证、outcome 非 reachable）。
+   - 行级 `note` 机器串与 `rows` 不变（`note` 已带 `inbound_match` / `marker_hops` / `dscp_cleared`）；
+     `detail_en` 同步「Conclusion / Proof / Disproof / Undecided」。
+2. **扩展事实（`wist.extfact.exposure/v3`）补归属证据字段**（`wist-contracts` + agentd）：
+   `ExposureExternalReachabilityFact` 新增可选 `inbound_match`（闭集 `source_tuple|probe_marker|legacy`）、
+   `marker_ttl` / `marker_tos`（灯塔下发信标基准）、`marker_hops`（1..=64）、`dscp_cleared`、
+   `inbound_ambiguous`；旧事实缺这些字段仍可读。`atlas-domain` / `atlas-api` 入库时做闭集与范围校验，
+   `atlas-app` OpenAPI `ExposureExternalReachabilityDoc` 同步。
+3. **Atlas / Atlas Web**：`HostExposureFact.external_reachability[]` 进入主机拓扑响应与前端类型；
+   「网络暴露面」卡按判定展示「证明（终止在本机）/ 证伪（未到达本机）/ 未决（无法确认）」，
+   `title` 附归属依据与信标跳数（与报告正文同口径）。
+4. **gateway-web**：`investigationReport.ts` `classifyDetailLine` 识别 `证明：/证伪：/未决：/证据：`
+   与英文 `Proof:/Disproof:/Undecided:/Evidence:`（降一档样式），`- 命题：/- Claim:` 保持正文。
+5. **发布顺序**：`wist-contracts`（归属证据字段）→ `wist-atlas`（接收/校验/OpenAPI）→ `wist-agentd`
+   （报告正文 + extfact 字段）→ `wist-gateway-web`（详情行样式）→ `wist-atlas-web`（展示）；
+   全部字段可选，旧消费方忽略新字段不受影响。
+
+## 18.7 修订（2026-12-28）：Light 周期同步外部地址并后台扫描（修复 claim 冷扫描超时）
 
 首测暴露问题：Light 在 claim 内同步做 16 地址 × 42 端口的冷扫描（concurrency=16、500ms，最坏 ~21s）
 超过 agentd 15s 认领超时；client 断开后任务停在 `probing`，报告落到 `class=timeout` 且没有外部 IP。
