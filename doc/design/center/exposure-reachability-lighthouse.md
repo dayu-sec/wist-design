@@ -579,6 +579,21 @@ agentd ──(既有 IVSREP 报告 + extfact)──> 证据 / Atlas
    （报告正文 + extfact 字段）→ `wist-gateway-web`（详情行样式）→ `wist-atlas-web`（展示）；
    全部字段可选，旧消费方忽略新字段不受影响。
 
+**现场验证记录（2026-12-29，149/193/97 升级后）**：
+
+- 部署版本：center-stack `0.31.11-alpha`（gateway-web `v0.82.3-alpha`）、light-stack `0.4.12-alpha`
+  （light-ctrl `v0.8.2-alpha`）、gateway-stack `0.33.11-alpha`、agentd `0.88.5-alpha`、
+  field-stack `0.6.92-alpha`（atlas `v0.26.0-alpha`）。
+- 任务 `prb_0216b0c9851675abcd8ffa4d6250bf6738f0d1911bac0381586dbd7e26744a62`（灯塔 `internet`，
+  观测源 `114.132.225.16`，窗口 `2026-12-29T06:04:38.348Z .. 06:04:40.349Z`）：外部地址 16 个，结果 11 个，
+  11 个均 `reachable`；**确认到达本机 2 个**（`114.132.225.16:80` / `:443`，本机入站 SYN
+  分别来自 `1.14.157.44:28842` / `:55021`，目标信标 `ttl=199 tos=100（DSCP 25）`，入站 TTL=193
+  → 跳数 6，`inbound_match=probe_marker`）；**判定未到达本机 9 个**（`not_exposed`）；无法确认 0 个；
+  另 10 个地址 `open_ports_count=0`（`cache_hit`、`truncated=false`，未提交探测）。
+- 现场确认 NAT 改写源元组：灯塔源 `172.19.0.3:40461/48023` → 本机观测 `1.14.157.44:28842/55021`，
+  报告「证伪：源 IP + 源端口可用于归属本机」条如实列出；「结论 / 证明 / 证伪」正文结构按预期输出
+  （Atlas Web 卡片展示待下一次调查入库后人工确认）。
+
 ## 18.7 修订（2026-12-28）：Light 周期同步外部地址并后台扫描（修复 claim 冷扫描超时）
 
 首测暴露问题：Light 在 claim 内同步做 16 地址 × 42 端口的冷扫描（concurrency=16、500ms，最坏 ~21s）
