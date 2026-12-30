@@ -34,7 +34,7 @@
 
 ## 2. 闭集与维护规矩
 
-**共 19 个**（清单见 §3）。三条规矩：
+**共 20 个**（清单见 §3）。三条规矩：
 
 1. **只增不改名。** 面名一旦进入协议（数据帧 / 记录 / 接口），改名就是**破坏性变更**：
    历史数据里那个值会变成"不存在的面"，按面统计与回溯都会断。
@@ -47,7 +47,7 @@
 **谁校验**：网关装载采集目录时按词表拒未知面 —— 面名写错会**报错**，不会被静默收下；
 词表本身还要过**追加式校验**（不得删除 / 改名 / 复用已退场 ID）。
 
-## 3. 面一览（19 个）
+## 3. 面一览（20 个）
 
 > 「载体」一列只是让你知道**大概从哪来**，会随系统版本与策展变；**以 `catalog.toml` 为准**。
 > 同一个面也可能有多个载体（如 `LoginSession` 的 Linux 侧是 `auth.log` / `secure`，Windows 侧是 Security 事件通道）。
@@ -61,6 +61,7 @@
 | `CrashPanic` | 应用崩溃现场（非 systemd 含 dmesg panic 兜底） | Linux | `coredump/*`、`/var/crash/*`；非 systemd：`dmesg:panic` |
 | `RebootPower` | 关机、重启与电源生命周期事件 | 两平台 | mac: `shutdown_monitor.log`；linux: `journalctl-shutdown`、`last-reboot` |
 | `ApplicationLog` | 业务/自建应用的文本日志 | 三平台 | Windows：curated 单元 `windows-evtlog-application`（EvtApi）；Linux/macOS（及可选 Windows）：`host_config` 单元，管理 API 按主机配置目录/后缀，物化为 `application-log-<source_id>`；同平台两类并存时合并选中（D8） |
+| `ApplicationMetrics` | 业务/自建应用写出的指标（按文件增量读 JSONL，原样透传 name/value/labels） | Linux / macOS | `host_config` 单元，管理 API 按主机配置文件来源，物化为 `file-metrics-<source_id>`（来源 kind `FileMetrics`） |
 | `HostMetrics` | 主机指标（负载 / 内存 / 磁盘容量 / 开机时长） | 两平台 | `MetricInterval 15s` |
 | `KernelSystem` | 内核与系统日志（含 panic / OOM killer；Linux 内核日志权威源） | Linux / Windows | linux: `journalctl-kernel`（journald 唯一来源，W3）；windows: System 事件通道 |
 | `DatabaseService` | 数据库服务 | Linux / macOS | linux: `postgresql/*.csv`（csvlog）、`mysql/*slow*.log`（slow log）、`redis/*`、`mongodb/*`；macOS: Homebrew 本地库日志 |
@@ -94,7 +95,9 @@
 >
 > **D8 目标态（2026-12-19 已采纳）**：`CollectionUnit` 增加 `origin ∈ {curated, host_config}`；
 > 删除按面名的 `is_host_configured_family` 特判；`ApplicationLog` 的 Windows curated 单元与主机
-> `host_config` 单元走同一预检/授权/展开管线，同平台并存时合并选中；配置仍 ≠ 授权。
+> `host_config` 单元走同一预检/授权/展开管线，同平台并存时合并选中。
+> （2026-12-30 更新：`ApplicationLog` / `ApplicationMetrics` 改为**配置即授权** ——
+> 写入/删除管理 API 配置即同步物化/刷新/撤销常驻工作；标准授权入口仍可显式调用。）
 >
 ### 3.1 为什么指标面按领域切，不按产品切
 
@@ -102,7 +105,7 @@
 
 | 且法 | 数量 | 例子 |
 | --- | --- | --- |
-| 事件 / 领域 | **19** | `LoginSession`、`CrashPanic`、`DatabaseService`、`HostMetrics` |
+| 事件 / 领域 | **20** | `LoginSession`、`CrashPanic`、`DatabaseService`、`HostMetrics` |
 | 外部产品名 | **0**（在用） | — |
 
 合并的**硬边界**是三条同时成立，否则不能合：

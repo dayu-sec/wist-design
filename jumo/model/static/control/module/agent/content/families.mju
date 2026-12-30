@@ -24,7 +24,7 @@ variant CollectionFamily {
   meta {
     label zh "采集面"
     label en "Collection Family"
-    summary zh "工作内容的分类面（**闭集**，共 19 个）：登录、提权、软件变更、服务、崩溃、重启、应用日志、指标、容器日志、流量检测、网络流记录、内网关注流、关键进程指标、容器指标，以及 Linux 侧重与外部系统指标的面。面描述**需求**（要看见什么类别的事件），不是**载体**（从哪个文件/接口拿）；只增不改名，改名即新面 + 旧面 deprecated。"
+    summary zh "工作内容的分类面（**闭集**，共 20 个）：登录、提权、软件变更、服务、崩溃、重启、应用日志、应用指标、指标、容器日志、流量检测、网络流记录、内网关注流、关键进程指标、容器指标，以及 Linux 侧重与外部系统指标的面。面描述**需求**（要看见什么类别的事件），不是**载体**（从哪个文件/接口拿）；只增不改名，改名即新面 + 旧面 deprecated。"
     tags "control", "collection", "content"
   }
 
@@ -36,8 +36,11 @@ variant CollectionFamily {
   // ApplicationLog 应用日志（Windows 有 curated 知识库单元 `windows-evtlog-application`；
   //   Linux/macOS 由管理 API 按主机配置目录，物化为 `host_config` 单元
   //   `application-log-<source_id>`；同平台两类并存时合并选中，D8。
-  //   它描述的是“业务应用自己的日志”，与系统日志类面量级/保留期/消费者都不同，所以单开一面）。
-  LoginSession PrivilegeExecution SoftwareChange ServiceLifecycle CrashPanic RebootPower HostMetrics ApplicationLog
+  //   它描述的是“业务应用自己的日志”，与系统日志类面量级/保留期/消费者都不同，所以单开一面）、
+  // ApplicationMetrics 应用指标（与 ApplicationLog 对称：管理 API 按主机配置文件来源，
+  //   物化为 host_config 单元 `file-metrics-<source_id>`，来源 kind = FileMetrics，
+  //   不靠知识库单元；描述“业务应用自己上报的指标”，与主机/进程/容器等系统指标面口径不同）。
+  LoginSession PrivilegeExecution SoftwareChange ServiceLifecycle CrashPanic RebootPower HostMetrics ApplicationLog ApplicationMetrics
 
   // Linux 侧重：KernelSystem 内核与系统日志（含 panic / OOM killer，作为 Linux 内核日志权威源）、
   // DatabaseService 数据库服务、
