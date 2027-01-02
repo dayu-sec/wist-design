@@ -228,7 +228,7 @@ agentd 报告新增可选 finding `exposure.external_reachability`（同 `exposu
      - 解析 `LightProbeResult.external_targets`（可选，缺省空）；
      - 与 `started_at/finished_at` 时间窗匹配本机入站 SYN：优先匹配 `port_mappings.internal_port`（若有）；窗口内唯一匹配即 `terminated_at_host=confirmed`（判定不看 `sharing`），有歧义/无匹配保持 `unconfirmed`；观测不可用写 `local_inbound=unavailable`；`sharing=shared` 时照实标记且不推断该 IP 独占属于本机；
      - 生成 finding `exposure.external_reachability`：逐行 `label = tcp/v4/<ip>:<port>`、`value = outcome`，`note` 含 `external_ip / external_port / external_kind / external_sharing / local_port / terminated_at_host / local_inbound / port_source / scan_state / scanned_at / scan_expires_at / vantage / vantage_kind / lighthouse_id / observed_source_ip / latency_ms`（`note_en` 同步）；
-     - `detail` / `detail_en`：中文+英文结论，明确「可达不等于终止在本机」；`judged=false`；`limits` / `limits_en` 增加非完备性说明（有界端口集、扫描缓存 TTL、外部 IP 列表可能不全、端口映射未知）；
+     - `detail` / `detail_en`：中文+英文结论，明确「可访问不等于终止在本机」；`judged=false`；`limits` / `limits_en` 增加非完备性说明（有界端口集、扫描缓存 TTL、外部 IP 列表可能不全、端口映射未知）；
      - 大报告保护：外部目标行数超过阈值时按现有 `COMPACT_PORT_SUMMARY_THRESHOLD` 策略追加紧凑摘要，确保 64 KiB 上行上限下仍保留完整计数/截断信息。
    - `investigate.rs`：`exposure` 调查汇总外部 findings；扩展事实草稿传入 external facts。
    - `exposure_extended_fact.rs`：产出 `wist.extfact.exposure/v3`，填 `external_reachability[]`。
@@ -251,7 +251,7 @@ agentd 报告新增可选 finding `exposure.external_reachability`（同 `exposu
 
 - dev 端到端（受控主机 + 已知开放端口 / 端口映射）：
   - 调查报告中出现 `exposure.external_reachability`，逐行 `tcp/v4/<ip>:<port>`；命中本机入站 SYN 的目标 `terminated_at_host=confirmed` 且 `local_port` 正确；
-  - 外部 IP 可达但本机无 SYN：`terminated_at_host=unconfirmed`，detail 说明可能是客户其他主机 / LB / 反代 / NAT；
+  - 外部 IP 可访问但本机无 SYN：`terminated_at_host=unconfirmed`，detail 说明可能是客户其他主机 / LB / 反代 / NAT；
   - 观测不可用（非 root / 非 Linux）：`local_inbound=unavailable`，保持 `unconfirmed`；
   - 无外部地址 / 扫描失败：不出现伪造的暴露结论，记为 `unknown` 或省略节。
 - `wist.extfact.exposure/v3` 入库 Atlas，`GET /api/topology/host/{id}` 可见 `external_reachability`；v1/v2 历史仍可读。

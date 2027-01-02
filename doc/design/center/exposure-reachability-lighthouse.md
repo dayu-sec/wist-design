@@ -1,6 +1,6 @@
 # 暴露面实测：灯塔服务（wist-lighthouse）
 
-> 状态：**设计稿**（2026-12-16）。记录「外部可达性实测」的逻辑与已定决策；不写报文级细节。
+> 状态：**设计稿**（2026-12-16）。记录「外部可访问性实测」的逻辑与已定决策；不写报文级细节。
 >
 > 前置：[`investigation-security-surfaces.md`](./investigation-security-surfaces.md)（安全向调查面、`exposure` 只读定位与 `unknown ≠ ok`）、
 > [`investigation-surfaces.md`](./investigation-surfaces.md)（调查授权轴、只出证据）、
@@ -9,21 +9,21 @@
 
 ## 0. 结论
 
-1. **主机看得见绑定地址，看不见可达性。** NAT / 安全组 / 防火墙 / 端口映射 / LB 都在主机视角之外；本机 `investigate exposure` 继续只出「谁在听、绑在哪」的证据，不判「是否暴露」。
-2. **暴露面 = 本机监听面 × 外部实测可达性。** 由公网侧的灯塔服务从外部真实发起连接，与主机监听快照相交。
+1. **主机看得见绑定地址，看不见可访问性。** NAT / 安全组 / 防火墙 / 端口映射 / LB 都在主机视角之外；本机 `investigate exposure` 继续只出「谁在听、绑在哪」的证据，不判「是否暴露」。
+2. **暴露面 = 本机监听面 × 外部实测可访问性。** 由公网侧的灯塔服务从外部真实发起连接，与主机监听快照相交。
 3. **结论的最小单位是 `(地址族, 协议, 端口)`，不是一个主机级布尔值。** 每条证据带 `vantage` 与时间；`unknown` 不能显示成「未暴露」。
 4. **任务是 `wist-center` 在灯塔上预登记的授权记录。** token 只是取件号/关联号；授权主体（tenant / env / agent / vantage / kind）、模式、有效期与目标端口**上限**存在灯塔的许可记录里，不随 token 走。
    **目标端口是本次暴露面调查在本机发现的事实**：由 agentd 本地扫描后随认领提交给灯塔，中心不在签发前挑选 / 要求填写端口（路线 A，见 §11）。
-5. **agentd 重新回到执行端。** 它只负责去领任务、在连接上触发探测、上报本地事实和执行状态；可达性结果由灯塔直接给 center，不依赖 agent 自述（也就无需结果签名来防 agent 伪造）。
+5. **agentd 重新回到执行端。** 它只负责去领任务、在连接上触发探测、上报本地事实和执行状态；可访问性结果由灯塔直接给 center，不依赖 agent 自述（也就无需结果签名来防 agent 伪造）。
 6. **仍然只出证据，不判安全结论。** 是否「暴露/有风险」由 center 把监听面、灯塔结果、云侧 EIP/NAT/安全组/LB、入站流 join 后判定。
-7. **系统只做证实，不输出主机/网络级「未暴露」结论。** 否定所需的完备性（主机/容器/短命端口、所有公网入口、来源策略、时间性、探测链路健康）现实中无法获得；因此结论只包含正向可达证据 + 覆盖范围/未知项，文案用「未发现暴露证据」并带覆盖范围，永不输出 `not_exposed` / 「安全」。
+7. **系统只做证实，不输出主机/网络级「未暴露」结论。** 否定所需的完备性（主机/容器/短命端口、所有公网入口、来源策略、时间性、探测链路健康）现实中无法获得；因此结论只包含正向可访问证据 + 覆盖范围/未知项，文案用「未发现暴露证据」并带覆盖范围，永不输出 `not_exposed` / 「安全」。
 
 ## 1. 为什么不用 traceroute / 端口扫描
 
 | 手法 | 能说明什么 | 为什么不够 |
 | --- | --- | --- |
-| 本机读监听表（既有 `exposure`） | 哪些端口在听、绑定地址、属主进程 | 不涉及外部可达性 |
-| TTL 逐跳 / traceroute | 是否在 NAT/CGNAT 后、大概的上游形态 | 出向路径 ≠ 入向可达；NAT 映射、安全组、防火墙全不可见；ICMP 常被丢弃、多路径不稳定 |
+| 本机读监听表（既有 `exposure`） | 哪些端口在听、绑定地址、属主进程 | 不涉及外部可访问性 |
+| TTL 逐跳 / traceroute | 是否在 NAT/CGNAT 后、大概的上游形态 | 出向路径 ≠ 入向可访问；NAT 映射、安全组、防火墙全不可见；ICMP 常被丢弃、多路径不稳定 |
 | 本机主动连扫端口 | 本机哪些端口 accept | 拿不到绑定范围/进程；有副作用；UDP 无 LISTEN；容器 netns 覆盖不到；本质上还只是本机视角 |
 | 灯塔回连（本设计） | 在时刻 T、从公网某 vantage、对某 `IP:端口` 真的完成了握手 | 只是「这一个 vantage、这一时刻、这一个端口」的测量证据；需多 vantage、按端口/地址族分别记录，并保留 `unknown` |
 
@@ -40,7 +40,7 @@ wist-center ◀──(节点认证，出站拉取)── wist-lighthouse   ① �
 
 | 角色 | 职责 | 不该做 |
 | --- | --- | --- |
-| `wist-center` | 发起任务；把测试许可写入客户灯塔任务队列（主体 + 有效期 + 端口上限，端口留空表示由本次调查发现）；把客户灯塔地址与取件号随调查命令下发给目标 agent；从调查报告 join | 不主动连接灯塔；不在签发前挑选 / 要求填写端口；不把可达性结论建立在 agent 的 work result 自述上 |
+| `wist-center` | 发起任务；把测试许可写入客户灯塔任务队列（主体 + 有效期 + 端口上限，端口留空表示由本次调查发现）；把客户灯塔地址与取件号随调查命令下发给目标 agent；从调查报告 join | 不主动连接灯塔；不在签发前挑选 / 要求填写端口；不把可访问性结论建立在 agent 的 work result 自述上 |
 | `wist-lighthouse` | 认证自己的节点身份、从中心任务队列拉取许可；认证 agent；按许可（主体 / 有效期 / 模式 / 端口上限）与 agent 提交的**本次发现端口**发起回连探测；记录观测源 IP 与逐目标结果 | 不做判定、不做全端口扫描、不转发业务数据、不信任 agent 自报的 tenant / env / agent / 目标 IP / 协议 / 模式 |
 | `agentd` | 执行暴露面调查任务：本地扫描完整监听集合，得到发现的 TCP IPv4 非 loopback 端口；按任务里的灯塔地址关联时把**发现端口**提交给灯塔；上报执行状态与本地事实 | 不向灯塔获取任务；不能改许可（主体 / 上限 / 有效期 / 取件号）、不能指定目标 IP、不能伪造结果、不新增第二套长期凭据 |
 | `gateway`（既有） | 既有控制通道的一部分；gateway-stack 集成办公灯塔并随栈注册上报地址 | 不成为第二套任务权威 |
@@ -53,17 +53,17 @@ wist-center ◀──(节点认证，出站拉取)── wist-lighthouse   ① �
 - **D4（下发）**：token 只经既有认证控制通道发给唯一的目标 agent（agentd 有唯一 `agent_id`，控制面按它派发，不会乱送）。不新增 agent 的长期凭据。
 - **D5（认领人身份绑定，不可省）**：灯塔必须核对「登记的 agent == 当前连接认证出的 agent」。理由不是怕 token 泄露，而是**目标 IP 来自本次连接观测到的源 IP**：若不核对认领人，任何拿到 token 的人连上来都会被测、结果却挂到目标 agent 名下，证据被污染。agentd 用既有身份体系证明自己。
 - **D6（探测范围与目标）**：灯塔不读 token 里的范围，也不接受请求里的 tenant / env / agent / 目标 IP / 协议 / 模式；目标地址只取认证会话观测到的源地址（防止灯塔变成扫描器/SSRF 跳板）。端口由认证 agent 从本次本机暴露面调查的**完整监听集合**里发现后随认领提交（TCP IPv4、非 loopback、去重）；灯塔拒绝带预置 `targets` 的许可（不再兼容固定端口模式），只对源 IP 的这些发现端口做 TCP 握手即断，且按输入上限（256）与许可上限（`max_targets`）截断。
-- **D7（结果来源）**：可达性结果由灯塔记录并返回给认领它的 agentd；agentd 作为调查报告的 `exposure.reachability` 节上报（D15 / D17），中心不主动向灯塔拉取结果（对账可选）。
-- **D8（幂等与生命周期）**：任务一次性、短有效期、可撤销；同一任务重复认领幂等返回同一结果，不重复探测；过期未认领、未取结果、灯塔不可达都归为 `unknown`/过期，不是「未暴露」。
+- **D7（结果来源）**：可访问性结果由灯塔记录并返回给认领它的 agentd；agentd 作为调查报告的 `exposure.reachability` 节上报（D15 / D17），中心不主动向灯塔拉取结果（对账可选）。
+- **D8（幂等与生命周期）**：任务一次性、短有效期、可撤销；同一任务重复认领幂等返回同一结果，不重复探测；过期未认领、未取结果、灯塔不可访问都归为 `unknown`/过期，不是「未暴露」。
 - **D9（吊销）**：center 不再为被吊销的 agent 登记新任务；在途任务靠短有效期自然失效；不需要给灯塔同步整份吊销名单（如将来要求即时生效，再评估在线校验，见 §8）。
 - **D10（只出证据）**：沿用 `judged=false` 与「证据在边缘/外部、判断在中心」。最终结论由 center join：
   本机监听快照 × 灯塔逐端口实测 × 云侧 EIP/NAT/安全组/LB × 反代/LB 前置 × 入站流历史。
 - **D11（部署形态：多租户共享灯塔）**：灯塔是所有租户共用的公网服务；租户隔离靠「登记/取结果时 center 的服务身份限定租户」+「认领时 agent 证书的 URI SAN 租户与登记租户一致」两层共同保证。灯塔需要按租户维护 agent CA 信任锚（验链后核对 SAN 的 tenant/env/agent_id），登记/结果/探测任务按租户隔离，限流、并发与配额按租户/按 agent 分级（防邻居噪音）。共享互联网灯塔从中心拉取各租户里指向 internet vantage 的许可；办公灯塔只拉本客户 / 本栈的许可。
-- **D12（v1 允许测试真实监听端口）**：`existing_listener` 从补充升为 v1 必需能力；**端口由 agentd 在本次暴露面调查中从本机完整监听集合发现**（不受报告 `rows` 展示截断 / `top` 影响），认领时提交给灯塔；中心不在签发前选择端口，中心接口也不接受固定端口参数。灯塔只做 TCP 握手即关、不发送应用层数据、不重试、限速、任务短命，且端口数量受许可上限约束；被选真实端口仍需遵守「可达 ≠ 归属」：只有本地观察 / 监听快照匹配 / 云侧入口关系才能把结果归到本机服务，默认保留 `terminated_at_host=unconfirmed`。发现 0 个可测端口时**不认领灯塔**，报告写明未执行外部实测，不得写成未暴露。`test_listener` 保留为后续补充模式（当前未开放，不走中心固定端口参数）。**2026-12-28 起** Linux 上的 agentd 可在认领探测窗口内做本机入站观测（原始套接字只看 IPv4/TCP 头，需 `CAP_NET_RAW`）：对 `tcp/v4` 且结果为 `reachable`/`refused` 且命中该端口入站 SYN 的目标，把 `terminated_at_host` 升为 `confirmed` 并写 `local_inbound=syn_from_<src>:<port>`；未命中/不可用分别写 `not_observed`/`unavailable` 并保持 `unconfirmed`（不做事后流量库关联）。该确认只证明 TCP SYN 到达本机，不代表应用层协议/业务归属，仍不改变 `judged=false`。
+- **D12（v1 允许测试真实监听端口）**：`existing_listener` 从补充升为 v1 必需能力；**端口由 agentd 在本次暴露面调查中从本机完整监听集合发现**（不受报告 `rows` 展示截断 / `top` 影响），认领时提交给灯塔；中心不在签发前选择端口，中心接口也不接受固定端口参数。灯塔只做 TCP 握手即关、不发送应用层数据、不重试、限速、任务短命，且端口数量受许可上限约束；被选真实端口仍需遵守「可访问 ≠ 归属」：只有本地观察 / 监听快照匹配 / 云侧入口关系才能把结果归到本机服务，默认保留 `terminated_at_host=unconfirmed`。发现 0 个可测端口时**不认领灯塔**，报告写明未执行外部实测，不得写成未暴露。`test_listener` 保留为后续补充模式（当前未开放，不走中心固定端口参数）。**2026-12-28 起** Linux 上的 agentd 可在认领探测窗口内做本机入站观测（原始套接字只看 IPv4/TCP 头，需 `CAP_NET_RAW`）：对 `tcp/v4` 且结果为 `reachable`/`refused` 且命中该端口入站 SYN 的目标，把 `terminated_at_host` 升为 `confirmed` 并写 `local_inbound=syn_from_<src>:<port>`；未命中/不可用分别写 `not_observed`/`unavailable` 并保持 `unconfirmed`（不做事后流量库关联）。该确认只证明 TCP SYN 到达本机，不代表应用层协议/业务归属，仍不改变 `judged=false`。
 - **D13（v1 协议范围）**：v1 只做 **TCP IPv4**；IPv6 与 UDP 明确记 `unknown`（后续再扩）。结论单位仍是 `(地址族, 协议, 端口)`，证据模型不封死扩展。
 - **D14（归属策略）**：接受 `existing_listener` 默认 `terminated_at_host=unconfirmed`，先靠监听快照 + 云侧入口绑定 join 佐证；强确认（nonce）留给 `test_listener` 或后续本地埋点。
-- **D15（结果落点：走现有调查/证据链路）**：可达性结果最终作为调查报告落**证据服务**，复用现有调查链路：center 登记灯塔任务后，以调查命令带 `cmd_id / probe_id / 取件号` 下发；agentd 认领、探测，把灯塔结果与本地事实作为调查报告上报（`IVSREP`）→ 数据面 sink → 证据服务（`cust_id` + `cmd_id`）→ center 按 `cmd_id` 检索。**不新增证据写入中继、不让灯塔直连证据服务、center 也不需要 `evidence:write`**。灯塔只短期保存任务/结果；center 可按 `probe_id` 向灯塔对账（对代理自述结果的交叉验证，v1 可选）。
-- **D16（报告承载：`exposure` 现有的可选节 `exposure.reachability`）**：不新增调查 topic；在现有 `exposure` 调查报告里加一个**可选节**。默认 `investigate exposure` 仍是纯本机只读快照（`listeners`）；仅当 center 随命令下发了灯塔任务（`probe_id` / 取件号）时才执行外部回连并上报该节；发现 0 个可测端口时不认领灯塔，写「外部可达性实测未执行」的 `unknown` 节；无任务时省略该节（均不得填成 `not_exposed`）。该节逐条记录 `(地址族, 协议, 端口)` × `vantage` × 时刻的 `reachable / refused / timeout / unreachable / unknown`、`terminated_at_host`（v1 `existing_listener` 默认 `unconfirmed`），并标 `side_effect = tcp_handshake_only` 与覆盖/时限；报告继续 `judged=false`，不与 `listeners` 节合并成暴露结论。
+- **D15（结果落点：走现有调查/证据链路）**：可访问性结果最终作为调查报告落**证据服务**，复用现有调查链路：center 登记灯塔任务后，以调查命令带 `cmd_id / probe_id / 取件号` 下发；agentd 认领、探测，把灯塔结果与本地事实作为调查报告上报（`IVSREP`）→ 数据面 sink → 证据服务（`cust_id` + `cmd_id`）→ center 按 `cmd_id` 检索。**不新增证据写入中继、不让灯塔直连证据服务、center 也不需要 `evidence:write`**。灯塔只短期保存任务/结果；center 可按 `probe_id` 向灯塔对账（对代理自述结果的交叉验证，v1 可选）。
+- **D16（报告承载：`exposure` 现有的可选节 `exposure.reachability`）**：不新增调查 topic；在现有 `exposure` 调查报告里加一个**可选节**。默认 `investigate exposure` 仍是纯本机只读快照（`listeners`）；仅当 center 随命令下发了灯塔任务（`probe_id` / 取件号）时才执行外部回连并上报该节；发现 0 个可测端口时不认领灯塔，写「外部可访问性实测未执行」的 `unknown` 节；无任务时省略该节（均不得填成 `not_exposed`）。该节逐条记录 `(地址族, 协议, 端口)` × `vantage` × 时刻的 `reachable / refused / timeout / unreachable / unknown`、`terminated_at_host`（v1 `existing_listener` 默认 `unconfirmed`），并标 `side_effect = tcp_handshake_only` 与覆盖/时限；报告继续 `judged=false`，不与 `listeners` 节合并成暴露结论。
 - **D17（结果可信度：沿用现有调查信任模型）**：v1 不做灯塔签名回执、也不要求 center 按 `probe_id` 向灯塔对账——agentd 上报的调查报告与其它调查同一信任级。灯塔只短期保留任务/结果用于幂等重试与生命周期，不再作为 center 必取的结果源。
 
 ## 4. 探测模式与语义边界
@@ -85,16 +85,16 @@ wist-center ◀──(节点认证，出站拉取)── wist-lighthouse   ① �
 
 ## 5. 结果解释的限定条件（写入展示与文案）
 
-- **路径不对称**：`agentd → 灯塔`（观测出口 IP 的那条流）与 `灯塔 → agent`（回连探测）是两条独立连接，可能经过不同的运营商/防火墙/NAT/策略路由/入口 LB。观测到的出口地址只是「到该 vantage 这条出向流的源地址」，不是主机全部方向的外部地址，不能据此推断入向可达；回连结果也只描述「该 vantage 此刻走的这条路径能否双向握手」，换 vantage/换出口可能不同。多 WAN/NAT 池/云 NAT 网关下不同灯塔看到的出口 IP 本身就可能不同；入向端口映射可能落在另一条链路/EIP/LB 上（需云侧资产 join 才能知道）。TCP 握手失败只说明该路径该端口不可达，不说明主机对其它路径也未暴露。
-- **vantage 相关**：单个灯塔的结果只是「从该 vantage 可达」。防火墙/安全组可能只放行灯塔源 IP、或限制来源地区。至少两个不同位置的 vantage 才能更接近「对互联网暴露」。
+- **路径不对称**：`agentd → 灯塔`（观测出口 IP 的那条流）与 `灯塔 → agent`（回连探测）是两条独立连接，可能经过不同的运营商/防火墙/NAT/策略路由/入口 LB。观测到的出口地址只是「到该 vantage 这条出向流的源地址」，不是主机全部方向的外部地址，不能据此推断入向可访问；回连结果也只描述「该 vantage 此刻走的这条路径能否双向握手」，换 vantage/换出口可能不同。多 WAN/NAT 池/云 NAT 网关下不同灯塔看到的出口 IP 本身就可能不同；入向端口映射可能落在另一条链路/EIP/LB 上（需云侧资产 join 才能知道）。TCP 握手失败只说明该路径该端口不可访问，不说明主机对其它路径也未暴露。
+- **vantage 相关**：单个灯塔的结果只是「从该 vantage 可访问」。防火墙/安全组可能只放行灯塔源 IP、或限制来源地区。至少两个不同位置的 vantage 才能更接近「对互联网暴露」。
 - **时间相关**：是时刻 T 的测量，不是永久属性；结论有有效期，需要时重测。
 - **端口/映射相关**：路径上的 NAT 端口映射、云安全组、主机防火墙都是逐端口的；主机不知道外网把哪个外部端口映射到自己内部端口——映射号不同会假阴性；无映射/未放行就应如实报 `refused/timeout/unknown`。
-- **hairpin / 同网段**：灯塔与主机共享 NAT 时回连成功是本地环回，不是公网可达；需要 vantage 自检（观测到的 agent 出口 != 灯塔自身出口）与 agent 侧来源校验。
-- **可达 ≠ 归属**：TCP 握手成功只证明「从该 vantage 到出口地址:端口」有人完成了握手，不证明终止点在本机、也不证明命中本机那个监听服务（可能是 LB/反代/防火墙代答、共享 NAT 后另一台机器、hairpin、或本机根本没有该端口监听）。证据模型必须把 **可达性** 与 **归属本机** 分开：`reachable_from_vantage` 是灯塔事实；`terminated_at_host` 标为 confirmed / unconfirmed / contradicted，只有 `test_listener` 的 nonce 命中、或探测时间窗内本机观察到该入站连接（且监听快照匹配）才能 confirmed；`existing_listener` 默认只能通过监听快照 + 云侧直绑/入口关系佐证，否则保留 unconfirmed。展示不得把「出口地址可达」写成「本机服务暴露」。
+- **hairpin / 同网段**：灯塔与主机共享 NAT 时回连成功是本地环回，不是公网可访问；需要 vantage 自检（观测到的 agent 出口 != 灯塔自身出口）与 agent 侧来源校验。
+- **可访问 ≠ 归属**：TCP 握手成功只证明「从该 vantage 到出口地址:端口」有人完成了握手，不证明终止点在本机、也不证明命中本机那个监听服务（可能是 LB/反代/防火墙代答、共享 NAT 后另一台机器、hairpin、或本机根本没有该端口监听）。证据模型必须把 **可访问性** 与 **归属本机** 分开：`reachable_from_vantage` 是灯塔事实；`terminated_at_host` 标为 confirmed / unconfirmed / contradicted，只有 `test_listener` 的 nonce 命中、或探测时间窗内本机观察到该入站连接（且监听快照匹配）才能 confirmed；`existing_listener` 默认只能通过监听快照 + 云侧直绑/入口关系佐证，否则保留 unconfirmed。展示不得把「出口地址可访问」写成「本机服务暴露」。
 - **代理与多出口**：agentd 经代理出网时观测到的是代理出口；多 WAN / 策略路由 / NAT 池下不同灯塔可能看到不同出口 IP——按 vantage 记录，不强行合并。
 - **覆盖缺口**：容器 netns、短命监听、反代/LB 前置都不是主机单点快照能覆盖的；需要有对应侧的数据或显式标为覆盖不到。
-- **证据不对称（成功可证真，失败不能证假）**：一次成功的探测（真外部 vantage + 命中本机服务的归属佐证 + 指定地址族/端口）即是「暴露」的存在性证明；但任何次数的不成功只能说明「该路径/该来源/该时刻不可达」，可能是无监听、防火墙/SG/NAT 未放行、只放行其他来源或地区、多 WAN/IPv6 另一入口、瞬时丢包等——单 vantage 或有限 vantage 都不能推出「未暴露」。否定结论只能来自配置完备性（无非 loopback 监听 + 安全组/NAT/防火墙无任何外部来源可达规则），单独列为 `config_denies_ingress` 类证据并标注「基于配置，非穷举探测」；探测失败一律汇入 `unknown / not_proven` 并记录覆盖范围。
-- **`unknown ≠ 未暴露`**：任何失败/未测（灯塔不可达、绑定失败、UDP、容器 netns）都不得渲染成「安全」或「未暴露」。
+- **证据不对称（成功可证真，失败不能证假）**：一次成功的探测（真外部 vantage + 命中本机服务的归属佐证 + 指定地址族/端口）即是「暴露」的存在性证明；但任何次数的不成功只能说明「该路径/该来源/该时刻不可访问」，可能是无监听、防火墙/SG/NAT 未放行、只放行其他来源或地区、多 WAN/IPv6 另一入口、瞬时丢包等——单 vantage 或有限 vantage 都不能推出「未暴露」。否定结论只能来自配置完备性（无非 loopback 监听 + 安全组/NAT/防火墙无任何外部来源可访问规则），单独列为 `config_denies_ingress` 类证据并标注「基于配置，非穷举探测」；探测失败一律汇入 `unknown / not_proven` 并记录覆盖范围。
+- **`unknown ≠ 未暴露`**：任何失败/未测（灯塔不可访问、绑定失败、UDP、容器 netns）都不得渲染成「安全」或「未暴露」。
 
 ## 6. 为什么不走「网关签授权、agent 携带」
 
@@ -113,7 +113,7 @@ wist-center ◀──(节点认证，出站拉取)── wist-lighthouse   ① �
 - 不做全端口扫描、不做任意目标/任意端口的探测服务（非扫描器、非 SSRF 跳板、非端口转发）。端口只能来自认证 agent 本机暴露面调查的发现结果（且受许可上限约束），目标 IP 只能是认证连接的源 IP。
 - 不做数据面代理，不转发业务流量。
 - 不给 agent 新增第二套长期凭据；不把 token 当长期授权。
-- 不把 `investigate exposure` 的只读证据定位改掉；本能力是它的外部可达性补充，不是替代。
+- 不把 `investigate exposure` 的只读证据定位改掉；本能力是它的外部可访问性补充，不是替代。
 
 ## 8. 待决 / 后续
 
@@ -134,15 +134,15 @@ wist-center ◀──(节点认证，出站拉取)── wist-lighthouse   ① �
 - **目标端口选择（已被 §11 修订）**：~~显式 `probe.ports` 优先；否则从最近一次成功 `exposure` 报告的 `exposure.listeners` 里选非回环 TCP IPv4 端口~~ → 现为：由 agentd 本次暴露面调查从完整本机监听集合发现，随灯塔认领提交；中心接口不接受 `probe` / `ports` 参数；发现 0 个端口时不认领。v1 只开放 `existing_listener`；`test_listener` 保留到后续单独开放。
 - **center 侧**：`[light]`（`endpoint` / `environment_id`（缺省 `env-default`）/ center 服务客户端证书与私钥（CA-I，URI SAN `wist://service/wist-center`）/ `ca_file` / `timeout_seconds` / `task_ttl_seconds` / `max_targets`）。`exposure` 下发前登记（许可不预置端口，留空 = 由本次调查发现），成功则把 `probe_id` / `probe_token` 放进命令 payload；无 `[light]` / 无客户绑定 / 无灯塔时跳过并记原因，不阻断本机调查（响应 `light_probe` 说明原因）；管理面接口不接受 `probe` 字段。
 - **网关 / gwlinkd**：`probe_id` / `probe_token` 是**通道字段**（不是题面参数）：只校验成对、仅 `exposure`、长度，原样转发给 agentd，不解释范围。
-- **agentd 侧**：`[light]`（`endpoint` / `ca_file` / `timeout_seconds`）。带取件号的 `exposure` 调查在本地快照之后调用灯塔 `probe-tasks:claim`，把结果作为可选节 `exposure.reachability` 上报；失败/未配置/灯塔不可达记 `unknown` 节（**不是 `not_exposed`**）。仍不新增第二套长期凭据。
+- **agentd 侧**：`[light]`（`endpoint` / `ca_file` / `timeout_seconds`）。带取件号的 `exposure` 调查在本地快照之后调用灯塔 `probe-tasks:claim`，把结果作为可选节 `exposure.reachability` 上报；失败/未配置/灯塔不可访问记 `unknown` 节（**不是 `not_exposed`**）。仍不新增第二套长期凭据。
 - **信任锚**：灯塔 `[[identity.tenant_agent_cas]]` 必须信任网关的 agent CA（当前网关默认每台自己签 `agent-ca`，部署侧需让灯塔信任同一把租户 agent CA，或网关 `AGENT_CA_CRT/KEY` 导入同一把 CA）；agentd 仍用既有客户端证书，其 URI SAN 已是 `spiffe://<tenant>/<env>/agent/<id>`。
 - **后续**：多 vantage 运维面、报告页面专门渲染 `exposure.reachability`、center 按 `probe_id` 向灯塔对账。（固定端口 `probe` 选项已取消，见 §11。）
 
 ## 9. 验收思路（逻辑）
 
-- 一台无公网入口的主机：灯塔回连各发现端口为 `refused/timeout/unknown`，不得出现 `reachable`；展示不得写「未暴露」，而是「未证实可达」并带覆盖说明。
+- 一台无公网入口的主机：灯塔回连各发现端口为 `refused/timeout/unknown`，不得出现 `reachable`；展示不得写「未暴露」，而是「未证实可访问」并带覆盖说明。
 - 发现端口是本次调查的完整扫描集合（不受报告 `rows` 展示截断影响）；发现 0 个端口时不认领灯塔、记 `unknown`「未执行外部实测」；请求体带 `probe` / `probe.ports` 被拒。
-- 一台公网可达的主机：本机监听快照与灯塔 `reachable` 逐项对上；证据带 vantage/时间/地址族/端口。
+- 一台公网可访问的主机：本机监听快照与灯塔 `reachable` 逐项对上；证据带 vantage/时间/地址族/端口。
 - token 发给错误/未登记 agent、或另一台 agent 拿 token 来认领：灯塔拒绝，不产生结果。
 - token 重放 / 岗位重试：幂等返回同一结果，不重复探测；过期后拒绝。
 
@@ -155,7 +155,7 @@ wist-center ◀──(节点认证，出站拉取)── wist-lighthouse   ① �
 - **部署形态**：共享互联网灯塔 = `wist-light-stack`（由 `wist-gateway-stack` 去掉数据面等复制而来），注册时上报灯塔地址 / vantage；办公灯塔 = `wist-gateway-stack` 内集成的 `wist-light`，随栈注册上报地址；探测记录的运维展示统一在 `wist-gateway-web` 的「灯塔探测」页（经网关管理面代理，不再单独部署 `wist-light-web`）。
 - **agentd**：不向灯塔取任务；它执行中心下发的暴露面调查任务：先在本地扫描完整监听集合得到发现端口，再按任务里的灯塔地址去各灯塔**关联**（出示既有 agent 身份 + 取件号 + 发现端口）。灯塔核对许可（agent=X、取件号、有效期）后从该连接观测源 IP，按许可上限校验发现端口并探测（不接受许可预置 `targets`），结果返回给 agentd，作为 `exposure.reachability` 按 vantage 写入同一份调查报告。
 - **与 §8.1 的关系**：§8.1 的「中心直连灯塔登记 / gateway 本地代登记」是 interim 实现口径，由本节取代；D1 / D2 / D11 按本节修订，D3 / D6 / D12 及端口发现式授权按 §11 修订。
-- 灯塔不可达 / 绑定失败 / 端口被占：任务状态是失败或 `unknown`，不是「未暴露」，也不是「已暴露」。
+- 灯塔不可访问 / 绑定失败 / 端口被占：任务状态是失败或 `unknown`，不是「未暴露」，也不是「已暴露」。
 
 ## 11. 修订（2026-12-26）：端口是发现的（路线 A）
 
@@ -166,16 +166,16 @@ wist-center ◀──(节点认证，出站拉取)── wist-lighthouse   ① �
 1. **授权模型**：中心签发的灯塔许可绑定 `tenant / env / agent / lighthouse / vantage / kind / mode / 有效期 / 取件号 / 端口上限（max_targets）`；`max_targets` 取自中心 `[light].max_targets`，随许可拉取响应下发，灯塔落账并执行（灯塔本地 `probe.max_targets_per_task` 作为安全上限，取两者较小值）。许可里 `ports` 可以为空，表示「由本次暴露面调查发现的 TCP IPv4 非 loopback 监听端口决定」。中心**不再挑选端口、接口不接受固定端口参数**（管理面 `probe` 字段已删除，出现即按未知字段拒绝；开放面从未暴露该参数）。
 2. **发现**：agentd 在暴露面调查中从**完整本机监听集合**提取发现端口（TCP IPv4、非 loopback、去重保序），不受报告 `rows` 展示截断（`top`）影响；该发现端口集合不在报告 JSON 额外持久份，只随灯塔认领提交。
 3. **提交与探测**：agentd 逐灯塔认领时提交 `{probe_id, token, ports:[发现端口]}`；灯塔**不再兼容**固定端口模式——许可带预置 `targets` 时入账即拒绝；探测目标只来自提交的 `ports`：最多取前 256 个输入端口，去重并跳过 0，再按许可 `max_targets`（与本地安全上限取小）截断，空则拒绝认领。目标 IP 仍只取认证会话观测到的源 IP，只做 TCP 握手即断。
-4. **0 个发现端口 / 扫描不可用**：0 个发现端口时 agentd 不认领灯塔（不能记成认领失败），报告写「外部可达性实测未执行：未发现非回环 TCP IPv4 监听端口」；监听扫描本身不可用或不完整（`exposure.listeners` 不是 `ok`）时同样不认领，但写「监听扫描不可用或不完整，无法确定可测端口」，不得写成「未发现」或「未暴露」。两者状态都是 `unknown`。
+4. **0 个发现端口 / 扫描不可用**：0 个发现端口时 agentd 不认领灯塔（不能记成认领失败），报告写「外部可访问性实测未执行：未发现非回环 TCP IPv4 监听端口」；监听扫描本身不可用或不完整（`exposure.listeners` 不是 `ok`）时同样不认领，但写「监听扫描不可用或不完整，无法确定可测端口」，不得写成「未发现」或「未暴露」。两者状态都是 `unknown`。
 5. **安全边界**：agentd 不能改许可（主体 / 上限 / 有效期 / 取件号），不能指定第三方目标 IP、协议或模式，不能向灯塔取任务；只能提交本机发现到的端口。灯塔因此不会成为任意目标 / 任意端口的扫描器，只对认证 agent 自身源 IP 的发现端口做 TCP 握手（短 TTL、限流配额、上限截断）。补充约束：认领请求体上限 8KB、端口输入先截断到 256 再处理，限流先于存储访问；灯塔地址默认只接受 `https://`（明文 `http://` 仅在显式开发开关 `[light].allow_insecure_http = true` 时放行，中心注册与 agentd 认领两侧各自校验）；监听扫描不完整（套接字表部分不可读 / 解析失败，或 macOS 非 root）时 `exposure.listeners` 为 `unknown`，不认领灯塔、结果记 `unknown`（不低估暴露）。
 6. **可观测性**：中心授权列表表达授权范围（主体 / 灯塔 / Agent / 状态 / 时间），端口为空时展示「由调查发现」；实际发现端口与逐端口结果在 agentd 调查报告 `exposure.reachability` 和灯塔探测记录中。
 7. **发布顺序**：先升级 light-ctrl（接受可选 `ports`、拒绝带预置 `targets` 的许可），再升级中心 / agentd。旧 agentd 依赖许可预置 `targets`，会因许可 target 为空认领失败，因此 agentd 需与 light-ctrl 同步升级；新 agentd 遇旧 light-ctrl 会因 `ports` 未知字段被拒（`deny_unknown_fields`）。
 
 ## 12. 修订（2026-12-26）：路径绑定验证（binding，P0）
 
-> 本修订补 §11 的归属缺口：灯塔观测到的源 IP `A` 可能属于 NAT / 代理 / 负载均衡，**不等于** agentd 主机；端口可达性结果必须带「A 与 agentd 自身关系」的归属状态。
+> 本修订补 §11 的归属缺口：灯塔观测到的源 IP `A` 可能属于 NAT / 代理 / 负载均衡，**不等于** agentd 主机；端口可访问性结果必须带「A 与 agentd 自身关系」的归属状态。
 
-1. **问题**：现状只能证明「认证身份 X 的会话从 A 连到灯塔」，不能证明「连 `A:port` 会到达 X」。NAT / 反代 / 多出口 / CGNAT 下，`reachable` 可能是 A 上的另一个服务（假阳性），也可能因端口转换或 hairpin 不可达（假阴性）。
+1. **问题**：现状只能证明「认证身份 X 的会话从 A 连到灯塔」，不能证明「连 `A:port` 会到达 X」。NAT / 反代 / 多出口 / CGNAT 下，`reachable` 可能是 A 上的另一个服务（假阳性），也可能因端口转换或 hairpin 不可访问（假阴性）。
 2. **机制**：agentd 在认领前从候选端口里挑一个「未占用且不在发现端口里」的端口临时监听（默认优先级 `[443, 80, 8443, 8080]`，`[light].binding_port_candidates` 可改；空 = 关闭；容器非 root 会自动跳过不可绑的低端口并落到 `8443/8080`，需要 `<1024` 时用 root 或 `CAP_NET_BIND_SERVICE`）；生成一次性 nonce（16 字节随机，32 位 hex）随 claim 请求（mTLS）发 `binding: {port, nonce}`；灯塔从认证会话观测到的同一个 A 连 `A:port`，发送 challenge，agentd 回 `OK HMAC-SHA256(nonce, challenge)`；灯塔比对并写入 `ProbeResult.binding: {port, outcome}`。一次调查所有灯塔共用同一个临时监听与 nonce，调查结束即关闭。
 3. **结果与归属**：`BindingOutcome = verified | unauthenticated | unreachable | timeout | unsupported`。agentd 报告 `exposure.reachability` 标 `egress_attribution`：
    - `direct_interface`：A 在本机上报地址集合内；
@@ -185,7 +185,7 @@ wist-center ◀──(节点认证，出站拉取)── wist-lighthouse   ① �
 4. **边界**：`verified_path` 只覆盖验证端口，不能推出发现端口 P 的映射（端口转换 / 按端口转发未知）；因此报告仍保留同端口假设与 `terminated_at_host=unconfirmed` 提示。验证失败是「不可判定」，不是「未暴露」。
 5. **安全**：临时监听短 TTL、最多 8 条连接、单连接 2s 超时、challenge 有界（≤200 字节）、只做 HMAC 应答不做 HTTP/其它协议；只连认证会话观测到的 A；nonce 经 mTLS 下发，避免 A 上别的服务/扫描器假阳性。80/443 会立即被公网扫描打到，客户可用 `[light].binding_port_candidates = []` 关闭或改候选。
 6. **发布顺序**：先升级 light-ctrl（`ClaimRequest` 新增可选 `binding`），再升级 agentd（新 agentd 带 `binding` 遇旧 light-ctrl 会因 `deny_unknown_fields` 被 400）；center / gateway 无接口变化。
-7. **优先级**：这是暴露面确定的 P0；归属未验证（`egress_only`）时不得把端口可达性直接说成「主机 X 的端口暴露」，需结合本机地址与客户拓扑确认。
+7. **优先级**：这是暴露面确定的 P0；归属未验证（`egress_only`）时不得把端口可访问性直接说成「主机 X 的端口暴露」，需结合本机地址与客户拓扑确认。
 
 ## 13. 修订（2026-12-26）：主机暴露 / 网络暴露分层与网关暴露等级
 
@@ -206,7 +206,7 @@ wist-center ◀──(节点认证，出站拉取)── wist-lighthouse   ① �
    - `network_exposure_level`：声明的等级数字（未配置时不出现该字段）；
    - `threat_level`：`0→high`、`1→medium`、`2→low`、`3→none`、未配置→`unknown`；
    - `detail` 末尾追加人话「网络暴露等级 Lx（zone，网关声明）；威胁等级 <threat>」（未配置为「未配置（unknown，网关声明）；威胁等级 unknown」）。
-   - 这是**声明映射**，不是实测危险判定：`judged` 仍为 `false`；未发现端口 / 扫描不可用 / 灯塔不可达的 `unknown` 节同样带该标签（不因失败而暗示安全）。
+   - 这是**声明映射**，不是实测危险判定：`judged` 仍为 `false`；未发现端口 / 扫描不可用 / 灯塔不可访问的 `unknown` 节同样带该标签（不因失败而暗示安全）。
    - `exposure.listeners`（主机暴露）不挂该标签，旧报告形状不变。
 5. **脱敏策略**：`investigation/redaction-policy.toml` 的 `finding_keys` 允许 `threat_level` 与 `network_exposure_level`。
 6. **不在本仓库**：资产风险汇总 / 主机监听 × 网络等级 × 实测结果的 join 与资产危险分级由另外的系统实现；本设计只保证这两个事实在同一份调查报告中可读、可关联（同 agent、同时间、同端口）。
@@ -492,7 +492,7 @@ agentd ──(既有 IVSREP 报告 + extfact)──> 证据 / Atlas
      0 条可归属入站 SYN 且观测器可用 `not_exposed`）；
    - 命中方式与诊断：`inbound_match=source_tuple|probe_marker|legacy`、`marker_hops=<n>`、`dscp_cleared=true`。
    - `vantage=…`、`vantage_kind=…`、`lighthouse_id=…`、`observed_source_ip=…`、`latency_ms=…`。
-   - 检测到 `reachable` 但无本机入站 SYN 时，detail 明确「该外部地址/端口可达不等于终止在本机，可能是客户其他主机 / LB / 反代 / NAT」。
+   - 检测到 `reachable` 但无本机入站 SYN 时，detail 明确「该外部地址/端口可访问不等于终止在本机，可能是客户其他主机 / LB / 反代 / NAT」。
 3. **扩展事实**：`wist.extfact.exposure` 升 `v3`（`wist-contracts` `EXTFACT_EXPOSURE_SCHEMA_V3`），
    新增可选 `external_reachability[]`（空省略），每条含
    `vantage_id`/`vantage_kind?`/`lighthouse_id?`/`external_ip`/`family`/`kind`/`sharing?`/`proto`/`port`/
@@ -546,7 +546,7 @@ agentd ──(既有 IVSREP 报告 + extfact)──> 证据 / Atlas
 
 ### 18.9 修订（2026-12-29）：报告正文改「结论 / 证明 / 证伪 / 未决」结构
 
-现场验证（11 个可达目标、2 个 confirmed、9 个 `not_exposed`）后，报告正文不再只给计数，
+现场验证（11 个可访问目标、2 个 confirmed、9 个 `not_exposed`）后，报告正文不再只给计数，
 而是把「证明 / 证伪」及其证据分开写，供人工复核和 Atlas 展示直接引用：
 
 1. **agentd 报告 `exposure.external_reachability`**：
@@ -556,8 +556,8 @@ agentd ──(既有 IVSREP 报告 + extfact)──> 证据 / Atlas
      + `  证据：`灯塔窗口 / 观测源 IP / 目标信标 `ttl/tos（DSCP）` / 本机入站 SYN 源元组 → 本机端口 /
      入站 TTL（跳数 = 信标 TTL − 入站 TTL）、TOS（DSCP）/ 归属依据（`inbound_match`）。
    - `证伪：` 列「命题 + 证据」：
-     1. 其余可达外部 IP:端口 终止在本机（各目标 DSCP + 窗口内 0 条可归属入站 SYN → `not_exposed`，
-        可达 ≠ 终止在本机）；
+     1. 其余可访问外部 IP:端口 终止在本机（各目标 DSCP + 窗口内 0 条可归属入站 SYN → `not_exposed`，
+        可访问 ≠ 终止在本机）；
      2. 源 IP + 源端口可用于归属本机（灯塔源元组 ≠ 本机观测 → NAT 改写，改用信标）；
      3. N 个扫描无开放端口的外部地址存在暴露（`open_ports_count=0`、`truncated=false`）；
      4. 本机其他端口无暴露、且归属已确认到应用层（端口集有界、仅观测 TCP SYN、只出证据不做判定）。
@@ -612,3 +612,23 @@ agentd ──(既有 IVSREP 报告 + extfact)──> 证据 / Atlas
 4. **发布顺序**：`wist-contracts`（`pending`）→ `wist-center`（同步接口）→ `wist-light-ctrl`
    （同步 + 后台扫描 + pending 返回）→ `wist-agentd`（展示 pending）。
    现有任务的 `external_addresses` 字段保留作兼容/兜底，不是扫描触发条件。
+
+## 18.10 修订（2027-01-02）：Linux 入站观测改链路层抓包（覆盖 DNAT 到容器的端口）
+
+**现象**：主机有公网 IP、外部可访问探测也看到 443 等端口 `reachable`，但 `external_reachability` 仍判
+`terminated_at_host=not_exposed`，标题/结论输出「本机无暴露面」。
+
+**根因**：代理在多数主机上以容器发布端口（`0.0.0.0:443 docker-proxy` 等）。iptables 的 PREROUTING
+DNAT 在包进入本机协议栈前就把目的地址改写成容器地址并转发，原来 Linux 侧用的
+`AF_INET / SOCK_RAW / IPPROTO_TCP` 只收到**送到本机协议栈**的包副本，于是这类入站 SYN 永远看不到
+（或目的地址已不是本机地址），导致 `not_exposed` 的假阴性。
+
+1. **agentd（Linux）**：入站观测改用 `AF_PACKET / SOCK_RAW / ETH_P_IP` 链路层抓包（netfilter / DNAT
+   之前取包），剥掉 Ethernet + VLAN 标签后仍按「目的地址为本机地址、纯 SYN、非本机源」过滤；
+   覆盖转发到容器 netns 的发布端口。`AF_PACKET` 不可用时退回 `AF_INET` raw 套接字。
+2. **时钟偏差（同步修）**：灯塔逐目标 `started_at..finished_at` 是灯塔时钟，本机命中的 `observed_at`
+   是本机时钟；可访问目标的窗口只有几毫秒，微小的时钟偏差就会把真实到达的 SYN 挤出窗口并错判
+   `not_exposed`。源元组/探测信标（认领内唯一）除目标窗口外，还接受**本机观测窗口**（认领前启动观测
+   到认领结束，本机时钟）内的命中；旧灯塔（无信标/源元组）仍只按目标窗口匹配。
+3. **口径不变**：`confirmed` 仍只证明 TCP SYN 到达本机（含宿主按端口发布/转发到容器），不代表
+   应用层协议或业务归属；`not_exposed` 的判定规则与 `judged=false` 不变。
